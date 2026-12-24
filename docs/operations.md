@@ -73,6 +73,21 @@ Run from the repo root. A standalone `--` is accepted and ignored by the CLI.
 | `pnpm pipeline -- --file data/samples/nyc311-sample.json --dry-run` | Clean only, print summary and samples. | No |
 | `pnpm pipeline -- --dry-run --limit 250` | Fetch and clean latest 250 live rows. | No |
 | `pnpm pipeline -- --help` | Show flags. | No |
+| `pnpm pipeline -- --dataset example-events --file data/samples/events.csv` | Load a CSV with another manifest. | Yes |
+| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata manifest in `datasets/<id>.json`. | Yes |
+
+All commands accept `--dataset <id|manifest.json>` (default from `DATASET` or `nyc311`). The manifest drives
+source, cleaning rules, dimensions, and gold aggregation; see `docs/datasets.md`.
+
+### Generic-table rollout (branch `feat/data-agnostic`)
+
+Migration `0002_generic_datasets.sql` adds generic tables beside the legacy NYC tables. Rollout order:
+
+1. Merge the PR, run `pnpm migrate`.
+2. Stop any old-code backfill.
+3. Deploy the new Worker and Pages build.
+4. Reload datasets into the generic tables (`--reset` once, then `--backfill` for NYC).
+5. Verify `/api/datasets`, the dashboard selector, and totals. Drop legacy tables in a later migration.
 
 Useful flags: `--limit N`, `--page-size N` (max 50000), `--lookback-days N`, `--window-days N`,
 `--out-dir DIR`, `--keep-raw`.

@@ -10,6 +10,7 @@ enabled = true
 [vars]
 # Comma-separated list of allowed browser origins. Set to the Pages URL in production.
 ALLOWED_ORIGIN = "https://data-janitor-6bu.pages.dev"
+DEFAULT_DATASET = "nyc311"
 
 # Hyperdrive pools connections to Neon close to the database (free plan includes it).
 # Local dev: put CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE in .dev.vars,

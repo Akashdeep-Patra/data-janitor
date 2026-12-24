@@ -40,7 +40,8 @@ Status: **delivered on free tiers; full backfill in progress.**
     rows are kept in silver; full-history aggregates live in gold.
   - No auth; public read-only dashboard; no address, city, or narrative fields stored.
 - **Next steps:**
-  - Let the full backfill finish and re-run the load tests against the final dataset.
-  - Commit and push the repo, add `DATABASE_URL` (and optional `SODA_APP_TOKEN`) secrets to GitHub Actions.
-  - Add a read-only Neon role for the Worker and point Hyperdrive at it.
-  - Add Worker tests against a Neon branch, then record the final reflection in `icm/05-reflection`.
+  - See `TODO.md` for the full pending list.
+  - Merge the dataset-agnostic PR (`datasets/*.json` manifests, generic tables/API/dashboard), then reload
+    `nyc311` into the generic tables and finish the backfill.
+  - Add a read-only Neon role for the Worker and point Hyperdrive at it; add Worker tests on a Neon branch.
+  - Record the final reflection in `icm/05-reflection` after rollout.
