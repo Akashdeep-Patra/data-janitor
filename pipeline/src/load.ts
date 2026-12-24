@@ -64,6 +64,8 @@ export interface LoadPageInput {
   rejectedNdjson: string;
   batchId: string;
   syncWindowDays: number;
+  /** When set, the ingest checkpoint is saved in the same page transaction. */
+  nextState?: IngestState;
 }
 
 export interface LoadPageResult {
@@ -95,8 +97,29 @@ export async function loadPage(client: DbClient, input: LoadPageInput): Promise<
 
     const dimensionCtes: string[] = [];
     manifest.dimensions.map(safeName);
+    const fieldDefs = new Map(manifest.fields.map((field) => [field.target, field]));
     manifest.dimensions.forEach((dim, index) => {
-      dimensionCtes.push(`
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(dim)) throw new Error(`Unsafe dimension name: ${dim}`);
+      const split = fieldDefs.get(dim)?.split;
+      if (split) {
+        const sep = `'${split.replace(/'/g, "''")}'`;
+        dimensionCtes.push(`
+        dim_${index} AS (
+          INSERT INTO gold.dimension_counts (dataset_id, dimension, value, record_count)
+          SELECT $2, '${dim}', v.value, count(*)::int
+          FROM added a
+          CROSS JOIN LATERAL (
+            SELECT DISTINCT trim(token) AS value
+            FROM string_to_table(COALESCE(NULLIF(a.data->>'${dim}', ''), 'Unknown'), ${sep}) AS t(token)
+            WHERE trim(token) <> ''
+          ) v
+          GROUP BY 1, 2, 3
+          ON CONFLICT (dataset_id, dimension, value) DO UPDATE
+            SET record_count = gold.dimension_counts.record_count + EXCLUDED.record_count
+          RETURNING 1
+        )`);
+      } else {
+        dimensionCtes.push(`
         dim_${index} AS (
           INSERT INTO gold.dimension_counts (dataset_id, dimension, value, record_count)
           SELECT $2, '${dim}', COALESCE(a.data->>'${dim}', 'Unknown'), count(*)::int
@@ -106,6 +129,7 @@ export async function loadPage(client: DbClient, input: LoadPageInput): Promise<
             SET record_count = gold.dimension_counts.record_count + EXCLUDED.record_count
           RETURNING 1
         )`);
+      }
     });
 
     const gold = await client.query<{ staged_rows: number; added_rows: number }>(
@@ -155,6 +179,8 @@ export async function loadPage(client: DbClient, input: LoadPageInput): Promise<
       `,
       [manifest.id, input.batchId],
     );
+
+    if (input.nextState) await saveState(client, manifest.id, input.nextState);
 
     await client.query("COMMIT");
     const stagedRows = Number(gold.rows[0]?.staged_rows ?? 0);

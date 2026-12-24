@@ -93,9 +93,9 @@ These are measured observations, not assumptions:
 | Fixture load twice | First load added 40 rows; second load added 0 (idempotent) |
 | Full backfill (in progress) | About 3,065 rows/s steady state; loaded rows and run notes are visible in the dashboard and `meta.pipeline_runs` |
 
-The full backfill is still running. Final counts for repairs, duplicates, and rejects will be recorded in
-`meta.pipeline_runs.notes` and the dashboard. Early pages show that rejects are rare in the public feed, while
-impossible closure dates are common enough to repair.
+Final counts for repairs, duplicates, and rejects are recorded in `meta.pipeline_runs.notes` and the
+dashboard. Rejects are rare in the public feed. Impossible closure dates and out-of-bounds values are repaired
+and counted.
 
 ## 5. Add or swap a dataset with a manifest
 
@@ -103,17 +103,22 @@ impossible closure dates are common enough to repair.
 fields, and one or more dimensions to count. The generic engine does not assume a dataset name, column names,
 or a time column. It supports:
 
-- sources: `socrata` (paged API), `csv`, `json` (array or NDJSON), each file source from a local `path` or an
-  HTTP(S) `url`;
+- sources: `socrata` (paged API), `rest` (paginated JSON with page or offset parameters, fixed `params`, and a
+  dot-path `rowsPath`), `csv`, `json` (array or NDJSON), and `parquet`, each file source from a local `path` or
+  an HTTP(S) `url`;
 - field types: `text`, `integer`, `number`, `timestamp`, `boolean`;
 - rules: `required`, `case` (`upper`, `lower`, `title`), placeholders, `format: zip5`, regex `pattern`,
-  `valueMap`, `allowed`, `min`/`max`, `notBefore` another timestamp;
+  `valueMap`, `allowed`, `min`/`max`, `notBefore` another timestamp, and `split` on a text field to count each
+  token of a multi-value dimension;
 - optional date: when no field has `date: true`, the load time is used as the record time and the dataset
   still gets daily counts, dimension counts, API, and dashboard;
-- zero or more dimensions, a JSON record payload per row, and dashboard labels from the manifest.
+- incremental mode for every dated source: Socrata and REST use source-side filters or paging; CSV, JSON, and
+  Parquet filter rows by the date field at or after `watermark - lookback days`;
+- zero or more dimensions, a JSON record payload per row, and dashboard labels from the manifest, with
+  `bar`/`ranking` for single panels or `bars`/`rankings` arrays for multiple panels.
 
-Not covered yet: multi-sheet files, nested/relational data, multi-value dimensions, derived columns, and
-non-Socrata incremental sync. Those are listed in `TODO.md`.
+Not covered yet: multi-sheet files, nested/relational data, and derived columns. Those are listed in
+`TODO.md`.
 
 
 The pipeline, schema, API, and dashboard are dataset-agnostic. A new dataset needs a manifest file, not code:
@@ -145,6 +150,13 @@ Working proofs:
   uppercase/title rules, allowed values, and numeric bounds.
 - `example-inventory` (`datasets/example-inventory.json`, `data/samples/inventory.csv`): a 5-row snapshot
   with **no date column**, boolean field, lowercase case, regex key rule, `valueMap`, and min bound.
+- `chicago311` (`datasets/chicago311.json`): a second real Socrata dataset (`data.cityofchicago.org` resource
+  `v6vf-nfxy`, 15,169,454 rows at source on 2026-12-24). Fields were verified against the API: `sr_number`
+  key, `created_date` / `closed_date` in `America/Chicago`, request type, status, department, ZIP, ward,
+  community area, and Chicago coordinate bounds. Dashboard uses two bar charts (`status`, `department`) and
+  two rankings (`request_type`, `ward`).
+- Chicago live checks on 2026-12-24: `--dry-run --limit 250` read 250 rows with 250 accepted and 0 rejects;
+  `--backfill --limit 2000` loaded 2,000 rows with 0 rejects and 0 repairs.
 
-Both load through the same engine into the same tables under their own dataset ids and render on the same
-dashboard.
+All four manifests load through the same engine into the same tables under their own dataset ids and render
+on the same dashboard.

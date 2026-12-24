@@ -23,13 +23,29 @@ export interface DatasetItem {
   isDefault?: boolean;
 }
 
+export interface DashboardBar {
+  dimension: string;
+  label: string;
+  title: string;
+}
+
+export interface DashboardRanking {
+  dimension: string;
+  label: string;
+  title: string;
+  itemLabel: string;
+  limit: number;
+}
+
 export interface DashboardConfig {
   headline?: string;
   lede?: string;
   sourceNote?: string;
   kpis?: { dimension: string; label: string; hint: string }[];
-  bar?: { dimension: string; label: string; title: string };
-  ranking?: { dimension: string; label: string; title: string; itemLabel: string; limit: number };
+  bar?: DashboardBar;
+  ranking?: DashboardRanking;
+  bars?: DashboardBar[];
+  rankings?: DashboardRanking[];
 }
 
 export interface DatasetInfo {
@@ -100,19 +116,18 @@ export interface SystemInfo {
   recentRuns: LatestRun[];
 }
 
-const API_BASE = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
+const API_BASE = (import.meta.env?.VITE_API_URL ?? "/api").replace(/\/$/, "");
 
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`);
   if (!response.ok) {
-    let message = `API returned ${response.status}`;
+    let body: unknown = null;
     try {
-      const body = (await response.json()) as { error?: string };
-      if (body.error) message = body.error;
+      body = await response.json();
     } catch {
       // body was not JSON
     }
-    throw new Error(message);
+    throw new Error(apiErrorMessage(response.status, body));
   }
   return (await response.json()) as T;
 }
@@ -121,6 +136,26 @@ function withDataset(dataset: string, params: Record<string, string | number> = 
   const query = new URLSearchParams({ dataset });
   for (const [key, value] of Object.entries(params)) query.set(key, String(value));
   return query.toString();
+}
+
+/** Choose the dataset to show: the current one if valid, else the default, else the first. */
+export function chooseDataset(
+  list: { id: string; isDefault?: boolean }[],
+  selected: string,
+  fallback: string,
+): string {
+  if (list.length === 0) return selected;
+  if (selected && list.some((item) => item.id === selected)) return selected;
+  const preferred = list.find((item) => item.isDefault) ?? list.find((item) => item.id === fallback);
+  return (preferred ?? list[0]).id;
+}
+
+/** Human-readable message for a failed API read. */
+export function apiErrorMessage(status: number, body: unknown): string {
+  if (body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string") {
+    return (body as { error: string }).error;
+  }
+  return `API returned ${status}`;
 }
 
 export type RunItem = LatestRun;

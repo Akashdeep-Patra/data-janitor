@@ -18,6 +18,21 @@ jobs:
   checks:
     name: checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: janitor_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d janitor_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/janitor_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
 
@@ -37,3 +52,61 @@ jobs:
       - run: pnpm test
 
       - run: pnpm build
+
+  loadtest:
+    name: load-test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: janitor_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d janitor_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/janitor_test?sslmode=disable
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm migrate
+
+      - name: Load the local sample dataset
+        run: pnpm pipeline -- --dataset example-events --reset --file data/samples/events.csv
+
+      - name: Start the local Worker
+        run: |
+          printf 'DATABASE_URL=%s\nALLOWED_ORIGIN=http://127.0.0.1:5173\n' "$DATABASE_URL" > apps/worker/.dev.vars
+          (cd apps/worker && npx wrangler dev -c wrangler.local.toml --port 8787 --ip 127.0.0.1 > /tmp/worker.log 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/api/health > /dev/null 2>&1; then
+              echo "Worker is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Worker did not start"
+          cat /tmp/worker.log
+          exit 1
+
+      - name: Run the read load test against the local Worker
+        run: API_ORIGIN=http://127.0.0.1:8787 LOAD_TEST_REQUESTS=24 LOAD_TEST_CONCURRENCY=4 node scripts/load-test.mjs
+
+      - name: Worker log on failure
+        if: failure()
+        run: cat /tmp/worker.log || true

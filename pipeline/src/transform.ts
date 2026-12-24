@@ -16,6 +16,16 @@ export interface TransformResult {
   rejectionReasons: Record<string, number>;
   acceptedSample: unknown[];
   rejectedSample: unknown[];
+  /** Max source date seen in the input, as YYYY-MM-DDTHH:MM:SS local source time. */
+  maxDate: string | null;
+}
+
+export interface CleanFileOutput {
+  batchId: string;
+  outDir: string;
+  format?: "json" | "ndjson" | "csv" | "parquet";
+  /** Keep only rows whose date field is at or after this local source timestamp. */
+  since?: string;
 }
 
 function lit(value: string): string {
@@ -139,14 +149,31 @@ function statsSql(manifest: DatasetManifest): string {
       (f) =>
         `(SELECT count(*) FROM assessed WHERE base_${f.target} IS NOT NULL AND ${q(f.target)} IS NULL)::BIGINT AS repair_${f.target}`,
     );
+  const dateField = manifest.fields.find((f) => f.date);
+  const maxDate = dateField
+    ? `(SELECT strftime(max(try_cast(trim(coalesce(${q(dateField.source)}, '')) AS TIMESTAMP)), '%Y-%m-%dT%H:%M:%S') FROM raw) AS max_date`
+    : `NULL::VARCHAR AS max_date`;
   return `
 SELECT
   (SELECT count(*) FROM raw)::BIGINT AS rows_extracted,
   (SELECT count(*) FROM accepted)::BIGINT AS rows_accepted,
   (SELECT count(*) FROM assessed WHERE len(reasons) > 0)::BIGINT AS rows_rejected,
-  (SELECT count(*) FROM valid)::BIGINT AS valid_rows
+  (SELECT count(*) FROM valid)::BIGINT AS valid_rows,
+  ${maxDate}
   ${repairs.length > 0 ? ", " + repairs.join(", ") : ""}
 `;
+}
+
+function sinceFilter(manifest: DatasetManifest, since: string | undefined, parquet: boolean): string {
+  if (!since) return "";
+  const dateField = manifest.fields.find((f) => f.date);
+  if (!dateField) throw new Error(`Dataset "${manifest.id}" has no date field for an incremental filter.`);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(since)) {
+    throw new Error("Incremental filter date must look like YYYY-MM-DDTHH:MM:SS.");
+  }
+  const col = q(dateField.source);
+  const expr = parquet ? `trim(CAST(${col} AS VARCHAR))` : `trim(coalesce(${col}, ''))`;
+  return `WHERE try_cast(${expr} AS TIMESTAMP) >= TIMESTAMP ${lit(since)}`;
 }
 
 function acceptedDocSql(manifest: DatasetManifest): string {
@@ -201,20 +228,31 @@ export class TransformEngine {
   async cleanFile(
     manifest: DatasetManifest,
     rawPath: string,
-    output: { batchId: string; outDir: string; format?: "json" | "ndjson" | "csv" },
+    output: CleanFileOutput,
   ): Promise<TransformResult> {
-    let format: "json" | "ndjson" | "csv" =
-      output.format ?? (rawPath.toLowerCase().endsWith(".csv") ? "csv" : "json");
+    const lowerPath = rawPath.toLowerCase();
+    let format: "json" | "ndjson" | "csv" | "parquet" =
+      output.format ?? (lowerPath.endsWith(".csv") ? "csv" : lowerPath.endsWith(".parquet") ? "parquet" : "json");
     if (format === "json") {
       const head = (await readFile(rawPath, "utf8")).trimStart();
       if (!head.startsWith("[")) format = "ndjson";
     }
     await this.conn.run(setupSql(manifest.timezone));
+    const filter = sinceFilter(manifest, output.since, format === "parquet");
     if (format === "csv") {
       await this.conn.run(`
         CREATE OR REPLACE TEMP TABLE raw AS
         SELECT row_number() OVER () AS _row, *
-        FROM read_csv(${lit(rawPath)}, header = true, all_varchar = true);
+        FROM read_csv(${lit(rawPath)}, header = true, all_varchar = true)
+        ${filter};
+      `);
+    } else if (format === "parquet") {
+      const cols = manifest.source.fields.map((field) => `CAST(${q(field)} AS VARCHAR) AS ${q(field)}`);
+      await this.conn.run(`
+        CREATE OR REPLACE TEMP TABLE raw AS
+        SELECT row_number() OVER () AS _row, ${cols.join(", ")}
+        FROM read_parquet(${lit(rawPath)})
+        ${filter};
       `);
     } else {
       const columns =
@@ -225,7 +263,8 @@ export class TransformEngine {
       await this.conn.run(`
         CREATE OR REPLACE TEMP TABLE raw AS
         SELECT row_number() OVER () AS _row, *
-        FROM read_json(${lit(rawPath)}, columns=${columns}, format='${duckFormat}');
+        FROM read_json(${lit(rawPath)}, columns=${columns}, format='${duckFormat}')
+        ${filter};
       `);
     }
     await this.conn.run(prepSql(manifest));
@@ -274,6 +313,7 @@ export class TransformEngine {
       rejectionReasons,
       acceptedSample: acceptedLines.slice(0, 2).map((line) => JSON.parse(line)),
       rejectedSample: rejectedLines.slice(0, 3).map((line) => JSON.parse(line)),
+      maxDate: statsRow.max_date ? String(statsRow.max_date) : null,
     };
   }
 
