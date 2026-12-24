@@ -9,12 +9,33 @@ export interface Env {
   DEFAULT_DATASET?: string;
 }
 
+interface ManifestField {
+  source: string;
+  target: string;
+  type: string;
+  required?: boolean;
+  key?: boolean;
+  date?: boolean;
+  case?: string;
+  format?: string;
+  pattern?: string;
+  valueMap?: Record<string, string>;
+  allowed?: string[];
+  min?: number;
+  max?: number;
+  notBefore?: string;
+}
+
 interface DatasetManifest {
   id: string;
   title?: string;
   description?: string;
   sourceUrl?: string;
+  timezone?: string;
+  source?: { type?: string; endpoint?: string; path?: string; url?: string; fields?: string[]; cursorField?: string; dateField?: string };
+  fields?: ManifestField[];
   dimensions: string[];
+  expectedRecords?: number;
   dashboard?: {
     headline?: string;
     lede?: string;
@@ -93,6 +114,15 @@ async function resolveDataset(
 }
 
 function mapRun(row: RunRow) {
+  let details: Record<string, unknown> | null = null;
+  if (row.notes) {
+    try {
+      const parsed: unknown = JSON.parse(row.notes);
+      if (parsed && typeof parsed === "object") details = parsed as Record<string, unknown>;
+    } catch {
+      // notes were plain text
+    }
+  }
   return {
     batchId: row.batch_id,
     datasetId: row.dataset_id,
@@ -106,6 +136,7 @@ function mapRun(row: RunRow) {
     rowsRejected: row.rows_rejected,
     duplicatesRemoved: row.duplicates_removed,
     notes: row.notes,
+    details,
   };
 }
 
@@ -337,6 +368,175 @@ app.get("/api/runs/latest", async (c) => {
     return c.json(run);
   } catch (error) {
     console.error("runs/latest failed", error);
+    return c.json({ error: "query_failed" }, 500);
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+});
+
+function fieldRules(f: ManifestField): string[] {
+  const rules: string[] = [];
+  if (f.key) rules.push("primary key");
+  if (f.date) rules.push("event date");
+  if (f.required && !f.key && !f.date) rules.push("required");
+  if (f.case) rules.push(`case ${f.case}`);
+  if (f.format) rules.push(`format ${f.format}`);
+  if (f.pattern) rules.push("regex pattern");
+  if (f.valueMap) rules.push("value map");
+  if (f.allowed && f.allowed.length > 0) rules.push(`allowed values (${f.allowed.length})`);
+  if (f.min !== undefined || f.max !== undefined) rules.push(`range ${f.min ?? "…"} to ${f.max ?? "…"}`);
+  if (f.notBefore) rules.push(`not before ${f.notBefore}`);
+  return rules;
+}
+
+app.get("/api/system", async (c) => {
+  const pool = db(c);
+  if (!pool) return c.json({ error: "DATABASE_URL is not configured" }, 503);
+  try {
+    const datasetRows = await pool.query<{ id: string; title: string; manifest: DatasetManifest; updated_at: string }>(
+      "SELECT id, title, manifest, updated_at FROM meta.datasets ORDER BY id",
+    );
+    const recordsRes = await pool.query<{ dataset_id: string; records: string }>(
+      "SELECT dataset_id, COALESCE(sum(record_count), 0)::bigint AS records FROM gold.daily_counts GROUP BY dataset_id",
+    );
+    const recentRes = await pool.query<{ dataset_id: string; rows: number }>(
+      "SELECT dataset_id, count(*)::int AS rows FROM silver.records GROUP BY dataset_id",
+    );
+    const rejectsRes = await pool.query<{ dataset_id: string; rejects: number }>(
+      "SELECT dataset_id, count(*)::int AS rejects FROM silver.rejects GROUP BY dataset_id",
+    );
+    const reasonsRes = await pool.query<{ dataset_id: string; reason: string; n: number }>(
+      "SELECT dataset_id, reason, count(*)::int AS n FROM silver.rejects, unnest(reasons) AS reason GROUP BY 1, 2 ORDER BY n DESC",
+    );
+    const statesRes = await pool.query<{
+      source: string;
+      backfill_row_id: string | null;
+      backfill_done: boolean;
+      watermark: string | null;
+      updated_at: string;
+    }>("SELECT source, backfill_row_id, backfill_done, watermark, updated_at FROM meta.ingest_state");
+    const dimsRes = await pool.query<{ dataset_id: string; dimension: string; values: number }>(
+      "SELECT dataset_id, dimension, count(*)::int AS values FROM gold.dimension_counts GROUP BY 1, 2",
+    );
+    const latestRes = await pool.query<RunRow>(
+      `SELECT DISTINCT ON (dataset_id) batch_id, dataset_id, source, mode, status, started_at, finished_at,
+              rows_extracted, rows_accepted, rows_rejected, duplicates_removed, notes
+       FROM meta.pipeline_runs
+       ORDER BY dataset_id, started_at DESC`,
+    );
+    const runCountsRes = await pool.query<{ dataset_id: string; runs: number }>(
+      "SELECT dataset_id, count(*)::int AS runs FROM meta.pipeline_runs GROUP BY dataset_id",
+    );
+    const recentRunsRes = await pool.query<RunRow>(
+      `SELECT batch_id, dataset_id, source, mode, status, started_at, finished_at,
+              rows_extracted, rows_accepted, rows_rejected, duplicates_removed, notes
+       FROM meta.pipeline_runs
+       ORDER BY started_at DESC
+       LIMIT 15`,
+    );
+    const toMap = <T extends { dataset_id?: string; source?: string }>(rows: T[], key: "dataset_id" | "source") =>
+      new Map(rows.map((row) => [String(row[key] ?? ""), row]));
+    const recordsMap = new Map(recordsRes.rows.map((r) => [r.dataset_id, Number(r.records)]));
+    const recentMap = new Map(recentRes.rows.map((r) => [r.dataset_id, Number(r.rows)]));
+    const rejectsMap = new Map(rejectsRes.rows.map((r) => [r.dataset_id, Number(r.rejects)]));
+    const runCountMap = new Map(runCountsRes.rows.map((r) => [r.dataset_id, Number(r.runs)]));
+    const dimMap = new Map(dimsRes.rows.map((r) => [`${r.dataset_id}:${r.dimension}`, Number(r.values)]));
+    const latestMap = new Map(latestRes.rows.map((r) => [r.dataset_id, r]));
+    const stateMap = new Map(statesRes.rows.map((r) => [r.source, r]));
+    void toMap;
+    const reasonMap = new Map<string, { reason: string; count: number }[]>();
+    for (const row of reasonsRes.rows) {
+      const list = reasonMap.get(row.dataset_id) ?? [];
+      list.push({ reason: row.reason, count: Number(row.n) });
+      reasonMap.set(row.dataset_id, list);
+    }
+
+    const datasets = datasetRows.rows.map((row) => {
+      const m = row.manifest;
+      const expected =
+        typeof m.expectedRecords === "number" && m.expectedRecords > 0 ? m.expectedRecords : null;
+      const recordCount = recordsMap.get(row.id) ?? 0;
+      const st = stateMap.get(row.id);
+      const latestRow = latestMap.get(row.id);
+      return {
+        id: row.id,
+        title: row.title,
+        description: m.description ?? "",
+        sourceUrl: m.sourceUrl ?? "",
+        sourceType: m.source?.type ?? "unknown",
+        timezone: m.timezone ?? "UTC",
+        updatedAt: row.updated_at,
+        dimensions: (m.dimensions ?? []).map((name) => ({
+          name,
+          values: dimMap.get(`${row.id}:${name}`) ?? 0,
+        })),
+        fields: (m.fields ?? []).map((f) => ({
+          target: f.target,
+          source: f.source,
+          type: f.type,
+          rules: fieldRules(f),
+        })),
+        expectedRecords: expected,
+        progressPct: expected ? Math.min(100, Math.round((recordCount / expected) * 1000) / 10) : null,
+        recordCount,
+        recentRows: recentMap.get(row.id) ?? 0,
+        rejects: rejectsMap.get(row.id) ?? 0,
+        rejectReasons: reasonMap.get(row.id) ?? [],
+        runs: runCountMap.get(row.id) ?? 0,
+        state: st
+          ? {
+              backfillDone: st.backfill_done,
+              cursor: st.backfill_row_id,
+              watermark: st.watermark,
+              updatedAt: st.updated_at,
+            }
+          : null,
+        latestRun: latestRow ? mapRun(latestRow) : null,
+      };
+    });
+    const totalRecords = datasets.reduce((sum, d) => sum + d.recordCount, 0);
+    const totalRejects = datasets.reduce((sum, d) => sum + d.rejects, 0);
+    const totalRuns = datasets.reduce((sum, d) => sum + d.runs, 0);
+    c.header("Cache-Control", "public, max-age=60");
+    return c.json({
+      generatedAt: new Date().toISOString(),
+      totals: { datasets: datasets.length, records: totalRecords, rejects: totalRejects, runs: totalRuns },
+      capabilities: {
+        sources: [
+          { id: "socrata", label: "Socrata open-data API", detail: "Paged resumable backfill and date-watermark incremental sync" },
+          { id: "csv", label: "CSV path or URL", detail: "Manifest path or HTTP(S) URL; full refresh" },
+          { id: "json", label: "JSON / NDJSON path or URL", detail: "Array or newline-delimited JSON; full refresh" },
+        ],
+        fieldTypes: ["text", "integer", "number", "timestamp", "boolean"],
+        rules: [
+          "required fields",
+          "key deduplication",
+          "optional event date",
+          "placeholder nulling",
+          "case upper / lower / title",
+          "format zip5",
+          "regex pattern",
+          "value map",
+          "allowed values",
+          "min / max range",
+          "not before another timestamp",
+        ],
+        flow: [
+          "A manifest describes the source, fields, rules, dimensions, and dashboard",
+          "The pipeline fetches pages or files",
+          "DuckDB cleans rows, repairs risky values, and rejects bad rows",
+          "One Neon transaction per page stores records, rejects, counts, and checkpoint",
+          "The Cloudflare Worker API serves dataset-aware reads",
+          "The Pages dashboard renders panels from the manifest",
+        ],
+        storage:
+          "Neon Postgres: recent-window records, rejects, full-history daily and dimension counts, run log, ingest checkpoint",
+      },
+      datasets,
+      recentRuns: recentRunsRes.rows.map(mapRun),
+    });
+  } catch (error) {
+    console.error("system failed", error);
     return c.json({ error: "query_failed" }, 500);
   } finally {
     await pool.end().catch(() => undefined);

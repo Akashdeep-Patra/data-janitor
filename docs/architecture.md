@@ -48,8 +48,10 @@ The generic serving model (migration `0002_generic_datasets.sql`) is:
 | `meta.pipeline_runs` | Run log with `dataset_id`. Default for old rows is `nyc311`; new runs always set it. |
 | `meta.ingest_state` | Cursor and watermark per dataset id. |
 
-Generic API routes: `/api/datasets`, and `/api/overview`, `/api/daily`, `/api/dimension?name=`, `/api/runs`,
-`/api/runs/latest`, all taking optional `?dataset=<id>` (default from `DEFAULT_DATASET` or `nyc311`).
+Generic API routes: `/api/datasets`, `/api/system` (live introspection: totals, capabilities, dataset
+catalog, schemas, quality, recent runs), and `/api/overview`, `/api/daily`, `/api/dimension?name=`,
+`/api/runs`, `/api/runs/latest`, all taking optional `?dataset=<id>` (default from `DEFAULT_DATASET` or
+the first registered dataset).
 No dataset name is hardcoded: when `?dataset` and `DEFAULT_DATASET` are absent, the API uses the first
 registered dataset. NYC aliases `/api/boroughs` and `/api/top-problems` were removed. The dashboard reads the
 manifest through `/api/overview` and switches labels, KPIs, bar dimension, and ranking dimension per dataset.
