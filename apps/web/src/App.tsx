@@ -293,7 +293,7 @@ export default function App() {
                               fontSize: 12,
                             }}
                           />
-                          <Area type="monotone" dataKey="requests" stroke="#0f6f68" strokeWidth={2} fill="url(#volume)" />
+                          <Area type="monotone" dataKey="requests" stroke="#0f6f68" strokeWidth={2} fill="url(#volume)" isAnimationActive={false} />
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
@@ -333,7 +333,7 @@ export default function App() {
                                 fontSize: 12,
                               }}
                             />
-                            <Bar dataKey="requests" radius={[0, 4, 4, 0]} barSize={18}>
+                            <Bar dataKey="requests" radius={[0, 4, 4, 0]} barSize={18} isAnimationActive={false}>
                               {(bars.data ?? []).map((entry, index) => (
                                 <Cell key={entry.value} fill={BAR_COLORS[index % BAR_COLORS.length]} />
                               ))}
