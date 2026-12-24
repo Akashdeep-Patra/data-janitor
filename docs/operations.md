@@ -19,12 +19,14 @@ and for the current live setup.
 | Variable | Where | Needed for | Notes |
 | --- | --- | --- | --- |
 | `DATABASE_URL` | `.env` (local), GitHub Actions secret | `migrate`, `pipeline`, local Worker | Use the Neon **pooled** string for the CLI/local Worker. |
-| `SODA_APP_TOKEN` | `.env`, GitHub secret | pipeline | Optional. |
-| `NYC311_LOOKBACK_DAYS` | `.env`, CI env | incremental mode | Default 3. Re-fetch window to pick up updates. |
+| `SOURCE_API_TOKEN` | `.env`, GitHub secret | pipeline | Optional Socrata token. `SODA_APP_TOKEN` also works as a fallback. |
+| `DATASET` | `.env` | pipeline | Optional default dataset id when `--dataset` is not passed. |
+| `LOOKBACK_DAYS` | `.env`, CI env | incremental mode | Default 3. Re-fetch window to pick up updates. `NYC311_LOOKBACK_DAYS` is a legacy fallback. |
 | `SYNC_WINDOW_DAYS` | `.env`, CI env | pipeline | Default 90. Days of detail rows kept in Neon silver. |
 | `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` | `apps/worker/.dev.vars` | local Hyperdrive emulation | Only used if you enable the Hyperdrive binding locally. |
 | `ALLOWED_ORIGIN` | `apps/worker/wrangler.toml` `[vars]` | Worker CORS | Comma-separated browser origins. Production: the Pages origin. |
 | `VITE_API_URL` | build env for web | static dashboard | Example: `https://janitor-api.adeep8961.workers.dev/api`. |
+| `VITE_DATASET` | build env for web | static dashboard | Optional fallback dataset id. The Worker marks the default dataset in `/api/datasets`. |
 
 `.env` and `apps/worker/.dev.vars` are gitignored. Never commit them.
 
@@ -65,29 +67,26 @@ Run from the repo root. A standalone `--` is accepted and ignored by the CLI.
 
 | Command | What it does | Writes to Postgres |
 | --- | --- | --- |
-| `pnpm pipeline -- --backfill` | Full history walk with the `:id` cursor. Resumes from the saved cursor. | Yes, page by page |
-| `pnpm pipeline -- --backfill --limit 50000` | Bounded test page. | Yes |
-| `pnpm pipeline -- --incremental` | Fetch `created_date >= watermark - lookback` and upsert. Requires `backfill_done = true`. | Yes |
-| `pnpm pipeline -- --reset --backfill` | Truncate silver/gold/dims/rejects, clear the cursor, then start backfill from the beginning. | Yes (destructive) |
-| `pnpm pipeline -- --file data/samples/nyc311-sample.json` | Load a local JSON array. Re-loading is idempotent. | Yes |
-| `pnpm pipeline -- --file data/samples/nyc311-sample.json --dry-run` | Clean only, print summary and samples. | No |
-| `pnpm pipeline -- --dry-run --limit 250` | Fetch and clean latest 250 live rows. | No |
+| `pnpm validate` (or `pnpm pipeline -- --dataset nyc311 --backfill`) | Validate all manifests in `datasets/` before loading. Use `--dataset` on every pipeline command. | No |
+| `pnpm pipeline -- --dataset nyc311 --backfill` | Full history walk with the `:id` cursor. Resumes from the saved cursor. | Yes, page by page |
+| `pnpm pipeline -- --dataset nyc311 --backfill --limit 50000` | Bounded test page. | Yes |
+| `pnpm pipeline -- --dataset nyc311 --incremental` | Fetch `created_date >= watermark - lookback` and upsert. Requires `backfill_done = true`. | Yes |
+| `pnpm pipeline -- --dataset nyc311 --reset --backfill` | Truncate generic silver/gold/dims/rejects for this dataset, clear its cursor, then start backfill from the beginning. | Yes (destructive) |
+| `pnpm pipeline -- --dataset nyc311 --file data/samples/nyc311-sample.json` | Load a local JSON array. Re-loading is idempotent. | Yes |
+| `pnpm pipeline -- --dataset nyc311 --file data/samples/nyc311-sample.json --dry-run` | Clean only, print summary and samples. | No |
+| `pnpm pipeline -- --dataset nyc311 --dry-run --limit 250` | Fetch and clean the latest 250 live rows. | No |
 | `pnpm pipeline -- --help` | Show flags. | No |
 | `pnpm pipeline -- --dataset example-events --file data/samples/events.csv` | Load a CSV with another manifest. | Yes |
-| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata manifest in `datasets/<id>.json`. | Yes |
+| `pnpm pipeline -- --dataset example-inventory --file data/samples/inventory.csv` | Load a snapshot with no date column. | Yes |
+| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata, CSV, JSON, or NDJSON manifest in `datasets/<id>.json`. | Yes |
 
-All commands accept `--dataset <id|manifest.json>` (default from `DATASET` or `nyc311`). The manifest drives
-source, cleaning rules, dimensions, and gold aggregation; see `docs/datasets.md`.
+All commands accept `--dataset <id|manifest.json>`. Without it, the CLI uses `DATASET`, or the only manifest in
+`datasets/`. The manifest drives source, cleaning rules, dimensions, and aggregate counts; see `docs/datasets.md`.
 
-### Generic-table rollout (branch `feat/data-agnostic`)
-
-Migration `0002_generic_datasets.sql` adds generic tables beside the legacy NYC tables. Rollout order:
-
-1. Merge the PR, run `pnpm migrate`.
-2. Stop any old-code backfill.
-3. Deploy the new Worker and Pages build.
-4. Reload datasets into the generic tables (`--reset` once, then `--backfill` for NYC).
-5. Verify `/api/datasets`, the dashboard selector, and totals. Drop legacy tables in a later migration.
+Migration `0002_generic_datasets.sql` added generic tables beside the legacy NYC tables. The live site uses
+only the generic tables: `meta.datasets`, `silver.records`, `silver.rejects`, `gold.daily_counts`,
+`gold.dimension_counts`, `meta.pipeline_runs`, and `meta.ingest_state`. Drop the legacy NYC tables in a later
+migration after a stable period.
 
 Useful flags: `--limit N`, `--page-size N` (max 50000), `--lookback-days N`, `--window-days N`,
 `--out-dir DIR`, `--keep-raw`.
@@ -100,9 +99,9 @@ Notes:
 - The current live backfill started on 2026-12-24 at 18:08 UTC. Check progress with:
 
 ```sql
-SELECT COALESCE(sum(request_count), 0) AS loaded_rows FROM gold.daily_totals;
-SELECT status, started_at, finished_at, rows_extracted FROM meta.pipeline_runs ORDER BY started_at DESC LIMIT 3;
-SELECT backfill_done, backfill_row_id, watermark, updated_at FROM meta.ingest_state;
+SELECT COALESCE(sum(record_count), 0) AS loaded_rows FROM gold.daily_counts WHERE dataset_id = 'nyc311';
+SELECT dataset_id, status, started_at, finished_at, rows_extracted FROM meta.pipeline_runs ORDER BY started_at DESC LIMIT 3;
+SELECT source, backfill_done, backfill_row_id, watermark, updated_at FROM meta.ingest_state WHERE source = 'nyc311';
 ```
 
 ## 4. Local development
@@ -188,38 +187,34 @@ After the first Pages deploy, set the Worker `ALLOWED_ORIGIN` to that origin and
 
 Branch guardrails (ruleset `main-pr-only`) block direct pushes to `main`. All changes go through a PR with
 a green `checks` run, then merge by squash. No approval is required. `.github/workflows/ci.yml` runs
-typecheck, tests, and the web build on every PR and push to `main`. `.github/workflows/auto-merge.yml`
-enables squash auto-merge when a PR opens or updates.
+manifest validation, typecheck, tests, and the web build on every PR and push to `main`.
+`.github/workflows/auto-merge.yml` enables squash auto-merge when a PR opens or updates.
 
 Workflow: `.github/workflows/pipeline.yml`.
 
 - Runs daily at 06:17 UTC and on manual dispatch.
-- Manual inputs: `mode` (`incremental` or `backfill`) and optional `limit`.
-- Steps: checkout, setup pnpm and Node 24, `install --frozen-lockfile`, `typecheck`, `test`, `migrate`, then
-  the pipeline.
+- Manual inputs: `mode` (`incremental` or `backfill`), `dataset` (default `nyc311`), and optional `limit`.
+- Steps: checkout, setup pnpm and Node 24, `install --frozen-lockfile`, `validate`, `typecheck`, `test`,
+  `migrate`, then the pipeline with `--dataset`.
+- Repository secrets: `DATABASE_URL` (required) and `SOURCE_API_TOKEN` / `SODA_APP_TOKEN` (optional).
 
-To activate it:
-
-1. Create a GitHub repository and push this repo.
-2. Add repository secrets: `DATABASE_URL` (required) and `SODA_APP_TOKEN` (optional).
-3. Run the workflow once manually with `mode=incremental` to confirm. The first scheduled run needs the
-   backfill marked done; complete or run `--backfill` until `meta.ingest_state.backfill_done = true`.
-
-Until then, run the daily incremental from any machine with `.env`:
+The daily incremental needs `meta.ingest_state.backfill_done = true`. Run `--backfill` until it finishes,
+then trigger the workflow manually with `mode=incremental` to confirm. Manual runs work now:
 
 ```bash
-npx --yes pnpm@10 pipeline -- --incremental
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --incremental
 ```
 
 ## 8. Verification checklist
 
 ```bash
 curl -s https://janitor-api.adeep8961.workers.dev/api/health
-curl -s https://janitor-api.adeep8961.workers.dev/api/overview
-curl -s "https://janitor-api.adeep8961.workers.dev/api/daily?days=60"
-curl -s https://janitor-api.adeep8961.workers.dev/api/boroughs
-curl -s "https://janitor-api.adeep8961.workers.dev/api/top-problems?limit=10"
-curl -s "https://janitor-api.adeep8961.workers.dev/api/runs?limit=10"
+curl -s https://janitor-api.adeep8961.workers.dev/api/datasets
+curl -s "https://janitor-api.adeep8961.workers.dev/api/overview?dataset=nyc311"
+curl -s "https://janitor-api.adeep8961.workers.dev/api/daily?dataset=nyc311&days=60"
+curl -s "https://janitor-api.adeep8961.workers.dev/api/dimension?dataset=nyc311&name=borough&limit=10"
+curl -s "https://janitor-api.adeep8961.workers.dev/api/runs?dataset=nyc311&limit=10"
+curl -s https://janitor-api.adeep8961.workers.dev/api/system
 ```
 
 - Dashboard loads at the Pages URL and shows numbers.
@@ -228,13 +223,12 @@ curl -s "https://janitor-api.adeep8961.workers.dev/api/runs?limit=10"
 - SQL sanity check:
 
 ```sql
-SELECT COALESCE(sum(request_count), 0) FROM gold.daily_totals;
-SELECT COALESCE(sum(request_count), 0) FROM gold.daily_requests;
-SELECT COALESCE(sum(request_count), 0) FROM gold.borough_requests;
-SELECT COALESCE(sum(request_count), 0) FROM gold.problem_totals;
+SELECT COALESCE(sum(record_count), 0) FROM gold.daily_counts WHERE dataset_id = 'nyc311';
+SELECT count(DISTINCT dataset_id) FROM meta.datasets;
 ```
 
-All four sums should match.
+- `/api/datasets` marks `nyc311` as `isDefault: true`; the dashboard opens on it.
+- `/api/health` returns `latestRunAt`, `failedRuns24h`, `runningRuns`, and `stale`.
 
 - Load test: `LOAD_TEST_REQUESTS=120 LOAD_TEST_CONCURRENCY=12 node scripts/load-test.mjs`
 
@@ -242,7 +236,8 @@ All four sums should match.
 
 - Pipeline: `meta.pipeline_runs` (status, counts, notes), `meta.ingest_state` (cursor, watermark), and stderr
   progress lines.
-- API: Worker logs in Cloudflare (`wrangler tail` or the dashboard), plus `/api/health`.
+- API: Worker logs in Cloudflare (`wrangler tail` or the dashboard), plus `/api/health` (database status,
+  latest run time, failed runs in 24 hours, running jobs, and a `stale` flag after 48 hours without a run).
 - Database: Neon console for storage, compute, and slow queries.
 - Free limits (December 2026): Neon Free 1 GB storage and 100 CU-hours/month; Workers Free 100k requests/day
   and 10 ms CPU; Hyperdrive Free 100k queries/day; Pages Free 500 builds/month.
@@ -266,14 +261,29 @@ All four sums should match.
 | Roll back Pages | `wrangler pages deployment list --project-name data-janitor`, then redeploy the previous asset set or revert the build and deploy again. |
 | Roll back Worker | Deploy the previous commit with `wrangler deploy`, or use `wrangler rollback` if available in your Wrangler version. |
 
-## 11. Production hardening checklist
+## 11. Read-only Worker role and retention
 
-- [ ] Create a read-only Neon role for the Worker (SELECT on `silver`, `gold`, `meta` only) and update the
+- The Worker uses Neon role `janitor_ro` through Hyperdrive `janitor-db`
+  (`c6ba94e823664535a97c47c40293ec21`). The role has `CONNECT` and `SELECT` on `silver`, `gold`, and `meta`
+  only. Migrations and loads still use the owner `DATABASE_URL`.
+- To rotate the role password, run `ALTER ROLE janitor_ro WITH LOGIN PASSWORD '<new>'` as the owner, then
+  run `wrangler hyperdrive update c6ba94e823664535a97c47c40293ec21 --connection-string "postgresql://janitor_ro:<new>@<direct-host>:5432/neondb?sslmode=require"`.
+- Retention: `silver.rejects` keeps quarantined rows for 90 days; prune older rejects with a monthly SQL
+  step. `data/raw` is local-only and ignored by git. `silver.records` already keeps only the recent sync
+  window (`SYNC_WINDOW_DAYS`, default 90).
+
+```sql
+DELETE FROM silver.rejects WHERE rejected_at < now() - interval '90 days';
+```
+
+## 12. Production hardening checklist
+
+- [x] Create a read-only Neon role for the Worker (SELECT on `silver`, `gold`, `meta` only) and update the
       Hyperdrive connection string to that role.
 - [ ] Add alerting on `/api/health` and on failed runs in `meta.pipeline_runs`.
-- [ ] Push the repo and enable the GitHub Actions workflow with secrets.
+- [x] Push the repo and enable the GitHub Actions workflow with secrets.
 - [ ] Add Worker tests against a Neon branch.
-- [ ] Add a `Cache-Control`/CDN caching decision: currently JSON is marked `max-age=60`, but every request
-      still reaches the Worker and database.
+- [ ] Add a `Cache-Control`/CDN caching decision: JSON currently sends `Cache-Control: public, max-age=60`,
+      but Cloudflare cache rules are not configured, so every request still reaches the Worker and database.
 - [ ] Add a custom domain and tighten `ALLOWED_ORIGIN` to it.
-- [ ] Decide what to do with rejected payloads when they grow (retention policy).
+- [x] Decide the retention policy for `silver.rejects` and `data/raw` (90 days; local-only raw).
