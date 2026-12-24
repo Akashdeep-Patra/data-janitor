@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" role="img" aria-label="Data Janitor — turn any messy dataset into clean data and a trustworthy dashboard">
+  <rect width="1280" height="320" fill="#f4efe4"/>
+  <circle cx="790" cy="40" r="260" fill="#0f6f68" opacity="0.06"/>
+  <circle cx="1210" cy="290" r="210" fill="#c96a2b" opacity="0.07"/>
+  <g transform="translate(64,44) scale(0.453)">
+    <circle cx="256" cy="256" r="244" fill="#0f6f68"/>
+    <circle cx="256" cy="256" r="228" fill="none" stroke="#fffdf8" stroke-opacity="0.22" stroke-width="4"/>
+    <path d="M148 270 L220 342 L374 178" fill="none" stroke="#fffdf8" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="140" cy="184" r="17" fill="#f2b47e"/>
+    <circle cx="106" cy="224" r="10" fill="#fffdf8" fill-opacity="0.8"/>
+    <circle cx="128" cy="322" r="12" fill="#fffdf8" fill-opacity="0.55"/>
+  </g>
+  <text x="366" y="146" font-family="Iowan Old Style, Palatino, Georgia, serif" font-size="72" font-weight="600" fill="#1b1f1b" letter-spacing="-1.5">Data Janitor</text>
+  <text x="370" y="196" font-family="Avenir Next, Segoe UI, Helvetica, Arial, sans-serif" font-size="25" fill="#3d423b">Turn any messy dataset into clean data and a trustworthy dashboard.</text>
+  <text x="372" y="252" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="14" letter-spacing="2.2" fill="#0f6f68">SOCRATA · CSV · JSON · NEON POSTGRES · CLOUDFLARE</text>
+</svg>

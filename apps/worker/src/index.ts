@@ -174,7 +174,26 @@ app.get("/api/health", async (c) => {
   if (!pool) return c.json({ ok: false, database: "not_configured" }, 503);
   try {
     await pool.query("SELECT 1");
-    return c.json({ ok: true, database: "up" });
+    const runInfo = await pool.query<{
+      latest_run_at: string | null;
+      failed_runs_24h: number;
+      running_runs: number;
+    }>(
+      `SELECT max(started_at) AS latest_run_at,
+              count(*) FILTER (WHERE status = 'failed' AND started_at > now() - interval '24 hours')::int AS failed_runs_24h,
+              count(*) FILTER (WHERE status = 'running')::int AS running_runs
+       FROM meta.pipeline_runs`,
+    );
+    const info = runInfo.rows[0];
+    const stale = info?.latest_run_at ? Date.now() - new Date(info.latest_run_at).getTime() > 48 * 3600 * 1000 : false;
+    return c.json({
+      ok: true,
+      database: "up",
+      latestRunAt: info?.latest_run_at ?? null,
+      failedRuns24h: info?.failed_runs_24h ?? 0,
+      runningRuns: info?.running_runs ?? 0,
+      stale,
+    });
   } catch (error) {
     console.error("health check failed", error);
     return c.json({ ok: false, database: "down" }, 503);
@@ -203,6 +222,7 @@ app.get("/api/datasets", async (c) => {
       ORDER BY id
       `,
     );
+    const defaultId = (c.env.DEFAULT_DATASET ?? result.rows[0]?.id ?? "").trim();
     c.header("Cache-Control", "public, max-age=60");
     return c.json(
       result.rows.map((row) => ({
@@ -211,6 +231,7 @@ app.get("/api/datasets", async (c) => {
         description: row.description,
         sourceUrl: row.source_url,
         updatedAt: row.updated_at,
+        isDefault: row.id === defaultId,
       })),
     );
   } catch (error) {

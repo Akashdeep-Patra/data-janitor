@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "id": "nyc311",
   "title": "NYC 311 Service Requests",
   "description": "Service requests from New York City agencies, 2020 to present.",
