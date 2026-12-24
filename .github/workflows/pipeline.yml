@@ -17,6 +17,10 @@ on:
         description: "Optional row cap for this run"
         type: string
         default: ""
+      dataset:
+        description: "Dataset id from datasets/<id>.json"
+        type: string
+        default: "nyc311"
 
 jobs:
   run:
@@ -46,8 +50,9 @@ jobs:
       - name: Run pipeline
         run: |
           MODE="${{ github.event.inputs.mode || 'incremental' }}"
+          DATASET="${{ github.event.inputs.dataset || 'nyc311' }}"
           if [ -n "${{ github.event.inputs.limit }}" ]; then
-            pnpm pipeline -- --"$MODE" --limit "${{ github.event.inputs.limit }}"
+            pnpm pipeline -- --dataset "$DATASET" --"$MODE" --limit "${{ github.event.inputs.limit }}"
           else
-            pnpm pipeline -- --"$MODE"
+            pnpm pipeline -- --dataset "$DATASET" --"$MODE"
           fi
