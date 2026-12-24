@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "id": "example-events",
   "title": "Example community events",
   "description": "Small CSV example that proves the pipeline is not tied to NYC 311.",
