@@ -3,9 +3,11 @@
 Data Janitor turns a large, messy public dataset into clean, typed data and a small public dashboard.
 
 It is **dataset-agnostic**: a JSON manifest in `datasets/` declares the source, field rules, dimensions, and
-dashboard text. One pipeline, schema, API, and dashboard then serve any dataset that fits the manifest.
-The first dataset is **NYC 311 Service Requests** (about 23.6 million rows); a second CSV dataset
-(`example-events`) proves the same path works for a different shape.
+dashboard text. One pipeline, schema, API, and dashboard then serve any flat record dataset that fits the
+manifest. Supported sources are Socrata APIs, CSV, and JSON/NDJSON (local path or HTTP URL).
+The datasets are **NYC 311 Service Requests** (about 23.6 million rows), a CSV events dataset
+(`example-events`), and a no-date inventory snapshot (`example-inventory`). No dataset is hardcoded in the
+pipeline, API, or dashboard.
 Everything runs on free plans. No credit card is needed.
 
 | Item | Link |
@@ -66,7 +68,7 @@ For the full diagram, data flow, sequence diagram, and table definitions, read [
 ```text
 README.md                 project entry point
 docs/                     design, operations, performance, research, dataset, goal
-datasets/                 dataset manifests: nyc311.json, example-events.json
+datasets/                 dataset manifests: nyc311, example-events, example-inventory
 pipeline/                 extract -> DuckDB clean -> Neon load CLI, tests, migrator
   src/extract.ts          Socrata page fetch, backfill/incremental cursors
   src/transform.ts        DuckDB cleaning rules and quarantine output
@@ -78,7 +80,7 @@ apps/worker/              Cloudflare Worker JSON API (Hono, pg, Hyperdrive)
 apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts)
 db/migrations/            versioned SQL schema
 scripts/load-test.mjs     small read-load test for the API
-data/samples/             40 real NYC 311 rows and a small CSV events sample
+data/samples/             40 real NYC 311 rows, CSV events, CSV inventory
 .github/workflows/        daily pipeline workflow
 icm/, graphify-out/       ICM agent memory, lessons, code graph
 ```
@@ -91,8 +93,9 @@ Requires Node 24 and pnpm 10. On this machine the `pnpm` shim is broken; use `np
 npx --yes pnpm@10 install
 npx --yes pnpm@10 typecheck
 npx --yes pnpm@10 test
-npx --yes pnpm@10 pipeline -- --file data/samples/nyc311-sample.json --dry-run   # NYC sample, no database
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --file data/samples/nyc311-sample.json --dry-run
 npx --yes pnpm@10 pipeline -- --dataset example-events --file data/samples/events.csv --dry-run
+npx --yes pnpm@10 pipeline -- --dataset example-inventory --file data/samples/inventory.csv --dry-run
 npx --yes pnpm@10 --filter @janitor/web build
 node scripts/load-test.mjs                            # optional: load test the live API
 ```
@@ -102,8 +105,10 @@ node scripts/load-test.mjs                            # optional: load test the 
 ```bash
 cp .env.example .env        # set DATABASE_URL (pooled Neon string)
 npx --yes pnpm@10 migrate
-npx --yes pnpm@10 pipeline -- --backfill              # full history, resumable
-npx --yes pnpm@10 pipeline -- --incremental           # after backfill: daily update
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --backfill       # full history, resumable
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --incremental    # after backfill: daily update
+npx --yes pnpm@10 pipeline -- --dataset example-events --backfill   # CSV source from manifest path/url
+npx --yes pnpm@10 pipeline -- --dataset example-inventory --file data/samples/inventory.csv
 npx --yes pnpm@10 pipeline -- --file data/samples/nyc311-sample.json --dry-run
 ```
 

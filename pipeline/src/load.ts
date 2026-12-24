@@ -80,7 +80,6 @@ export interface LoadPageResult {
  */
 export async function loadPage(client: DbClient, input: LoadPageInput): Promise<LoadPageResult> {
   const manifest = input.manifest;
-  const keyField = manifest.fields.find((f) => f.key)!;
   await client.query("BEGIN");
   try {
     await client.query("CREATE TEMP TABLE _stage (doc jsonb) ON COMMIT DROP");
@@ -95,7 +94,7 @@ export async function loadPage(client: DbClient, input: LoadPageInput): Promise<
     `);
 
     const dimensionCtes: string[] = [];
-    const dimensionNames = manifest.dimensions.map(safeName);
+    manifest.dimensions.map(safeName);
     manifest.dimensions.forEach((dim, index) => {
       dimensionCtes.push(`
         dim_${index} AS (
@@ -160,8 +159,6 @@ export async function loadPage(client: DbClient, input: LoadPageInput): Promise<
     await client.query("COMMIT");
     const stagedRows = Number(gold.rows[0]?.staged_rows ?? 0);
     const addedRows = Number(gold.rows[0]?.added_rows ?? 0);
-    void keyField;
-    void dimensionNames;
     return { stagedRows, addedRows, updatedRows: Math.max(stagedRows - addedRows, 0) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

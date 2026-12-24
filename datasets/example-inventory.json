@@ -1,0 +1,32 @@
+{
+  "id": "example-inventory",
+  "title": "Example library inventory",
+  "description": "Small CSV snapshot with no date column, booleans, regex validation and value mapping.",
+  "sourceUrl": "data/samples/inventory.csv",
+  "source": {
+    "type": "csv",
+    "path": "data/samples/inventory.csv",
+    "fields": ["sku", "title", "genre", "in_stock", "copies", "status"]
+  },
+  "timezone": "UTC",
+  "fields": [
+    { "source": "sku", "target": "sku", "type": "text", "required": true, "key": true, "case": "upper", "pattern": "^[A-Z]{2}-[0-9]{3}$" },
+    { "source": "title", "target": "title", "type": "text", "required": true },
+    { "source": "genre", "target": "genre", "type": "text", "case": "lower", "valueMap": { "sci-fi": "science fiction", "non-fiction": "nonfiction" } },
+    { "source": "in_stock", "target": "in_stock", "type": "boolean" },
+    { "source": "copies", "target": "copies", "type": "integer", "min": 0 },
+    { "source": "status", "target": "status", "type": "text", "case": "lower", "allowed": ["active", "archived", "lost"] }
+  ],
+  "dimensions": ["genre", "status"],
+  "dashboard": {
+    "headline": "Library inventory, cleaned.",
+    "lede": "A snapshot with no date field still flows through the same pipeline, storage, API and dashboard.",
+    "sourceNote": "Source: local CSV snapshot",
+    "kpis": [
+      { "dimension": "genre", "label": "Genres", "hint": "Mapped lowercase genres" },
+      { "dimension": "status", "label": "Statuses", "hint": "Allowed status values" }
+    ],
+    "bar": { "dimension": "genre", "label": "Collection", "title": "Items by genre" },
+    "ranking": { "dimension": "status", "label": "Ranking", "title": "Items by status", "itemLabel": "Status", "limit": 10 }
+  }
+}

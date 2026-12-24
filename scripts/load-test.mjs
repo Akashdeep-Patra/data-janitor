@@ -7,13 +7,19 @@ const origin = (process.env.API_ORIGIN ?? "https://janitor-api.adeep8961.workers
 const totalRequests = Number(process.env.LOAD_TEST_REQUESTS ?? 240);
 const concurrency = Number(process.env.LOAD_TEST_CONCURRENCY ?? 12);
 
+const datasetList = await (await fetch(`${origin}/api/datasets`)).json();
+const dataset = process.env.LOAD_TEST_DATASET ?? datasetList[0]?.id;
+if (!dataset) throw new Error("No dataset registered. Load a dataset first.");
+const overview = await (await fetch(`${origin}/api/overview?dataset=${encodeURIComponent(dataset)}`)).json();
+const dimension = overview?.dimensions?.[0] ?? overview?.dataset?.dimensions?.[0];
+const q = `dataset=${encodeURIComponent(dataset)}`;
 const routes = [
   "/api/health",
-  "/api/overview",
-  "/api/daily?days=365",
-  "/api/boroughs",
-  "/api/top-problems?limit=10",
-  "/api/runs?limit=10",
+  "/api/datasets",
+  `/api/overview?${q}`,
+  `/api/daily?${q}&days=365`,
+  ...(dimension ? [`/api/dimension?${q}&name=${encodeURIComponent(dimension)}&limit=10`] : []),
+  `/api/runs?${q}&limit=10`,
 ];
 
 const samples = new Map(routes.map((route) => [route, []]));
