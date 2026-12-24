@@ -45,8 +45,6 @@ export interface Overview {
   firstRequestAt: string | null;
   lastRequestAt: string | null;
   dimensions: Record<string, number>;
-  agencies: number;
-  problems: number;
   latestRun: LatestRun | null;
 }
 

@@ -1,0 +1,6 @@
+sku,title,in_stock,copies,status,genre
+ab-001,Dune,true,3,Active,sci-fi
+AB-002,Clean Code,yes,2,active,non-fiction
+bad-sku,Unknown Book,no,1,active,sci-fi
+AB-003,The Hobbit,maybe,-4,Archived,fantasy
+AB-004,Deep Work,false,0,missing,non-fiction

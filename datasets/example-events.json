@@ -5,6 +5,7 @@
   "sourceUrl": "data/samples/events.csv",
   "source": {
     "type": "csv",
+    "path": "data/samples/events.csv",
     "fields": ["event_id", "event_date", "category", "venue", "status", "tickets"]
   },
   "timezone": "UTC",

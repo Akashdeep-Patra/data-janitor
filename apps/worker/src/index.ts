@@ -78,8 +78,13 @@ async function resolveDataset(
   pool: Pool,
   c: { req: { query: (name: string) => string | undefined }; env: Env },
 ): Promise<DatasetRow | null> {
-  const id = (c.req.query("dataset") ?? c.env.DEFAULT_DATASET ?? "nyc311").trim();
-  if (!DATASET_ID.test(id)) return null;
+  let id = (c.req.query("dataset") ?? c.env.DEFAULT_DATASET ?? "").trim();
+  if (!id) {
+    // No dataset configured: fall back to the first registered dataset.
+    const first = await pool.query<{ id: string }>("SELECT id FROM meta.datasets ORDER BY id LIMIT 1");
+    id = first.rows[0]?.id ?? "";
+  }
+  if (!id || !DATASET_ID.test(id)) return null;
   const result = await pool.query<DatasetRow>(
     "SELECT id, title, manifest FROM meta.datasets WHERE id = $1",
     [id],
@@ -232,8 +237,6 @@ app.get("/api/overview", async (c) => {
       firstRequestAt: row?.first_day ?? null,
       lastRequestAt: row?.last_day ?? null,
       dimensions,
-      agencies: dimensions.agency ?? 0,
-      problems: dimensions.problem ?? 0,
       latestRun: run,
     });
   } catch (error) {
@@ -288,47 +291,6 @@ app.get("/api/dimension", async (c) => {
     return c.json(rows);
   } catch (error) {
     console.error("dimension failed", error);
-    return c.json({ error: "query_failed" }, 500);
-  } finally {
-    await pool.end().catch(() => undefined);
-  }
-});
-
-// Compatibility aliases for the original NYC dashboard.
-app.get("/api/boroughs", async (c) => {
-  const pool = db(c);
-  if (!pool) return c.json({ error: "DATABASE_URL is not configured" }, 503);
-  try {
-    const dataset = await resolveDataset(pool, c);
-    if (!dataset) return c.json({ error: "dataset_not_found" }, 404);
-    const dimension = dataset.manifest.dimensions.includes("borough") ? "borough" : dataset.manifest.dashboard?.bar?.dimension;
-    if (!dimension) return c.json([]);
-    const rows = await dimensionValues(pool, dataset.id, dimension, 20);
-    c.header("Cache-Control", "public, max-age=60");
-    return c.json(rows.map((r) => ({ borough: r.value, requests: r.requests })));
-  } catch (error) {
-    console.error("boroughs failed", error);
-    return c.json({ error: "query_failed" }, 500);
-  } finally {
-    await pool.end().catch(() => undefined);
-  }
-});
-
-app.get("/api/top-problems", async (c) => {
-  const pool = db(c);
-  if (!pool) return c.json({ error: "DATABASE_URL is not configured" }, 503);
-  const rawLimit = Number.parseInt(c.req.query("limit") ?? "10", 10);
-  const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 10, 1), 50);
-  try {
-    const dataset = await resolveDataset(pool, c);
-    if (!dataset) return c.json({ error: "dataset_not_found" }, 404);
-    const dimension = dataset.manifest.dimensions.includes("problem") ? "problem" : dataset.manifest.dashboard?.ranking?.dimension;
-    if (!dimension) return c.json([]);
-    const rows = await dimensionValues(pool, dataset.id, dimension, limit);
-    c.header("Cache-Control", "public, max-age=60");
-    return c.json(rows.map((r) => ({ problem: r.value, requests: r.requests })));
-  } catch (error) {
-    console.error("top-problems failed", error);
     return c.json({ error: "query_failed" }, 500);
   } finally {
     await pool.end().catch(() => undefined);

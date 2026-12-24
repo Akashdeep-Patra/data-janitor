@@ -24,7 +24,7 @@ import {
 const NUMBER = new Intl.NumberFormat("en-US");
 const COMPACT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const BAR_COLORS = ["#0f6f68", "#2c8c82", "#c96a2b", "#8a6d3b", "#5f6b7a", "#9a8f7a"];
-const DEFAULT_DATASET = import.meta.env.VITE_DATASET ?? "nyc311";
+const DEFAULT_DATASET = import.meta.env.VITE_DATASET ?? "";
 
 function fmtDay(value: string | null): string {
   if (!value) return "—";
@@ -67,7 +67,9 @@ export default function App() {
   useEffect(() => {
     const list = datasets.data;
     if (!list || list.length === 0) return;
-    if (!list.some((item) => item.id === selected)) setSelected(list[0].id);
+    if (selected && list.some((item) => item.id === selected)) return;
+    const preferred = list.find((item) => item.id === DEFAULT_DATASET);
+    setSelected((preferred ?? list[0]).id);
   }, [datasets.data, selected]);
 
   const overview = useQuery({
@@ -382,7 +384,7 @@ export default function App() {
         <p>
           Source:{" "}
           {info?.sourceUrl ? <a href={info.sourceUrl}>{info.title}</a> : "dataset manifest"}.
-          {" "}Cleaning rules come from <code>datasets/{info?.id ?? "nyc311"}.json</code>. Values that fail a
+          {" "}Cleaning rules come from <code>datasets/{info?.id ?? "<id>"}.json</code>. Values that fail a
           rule are nulled and counted; rows that fail required checks stay in Postgres with reasons.
         </p>
       </footer>

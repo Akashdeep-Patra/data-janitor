@@ -20,11 +20,17 @@ The design follows one rule: **do heavy work once in the right engine, and serve
 
 Every dataset is described by a manifest in `datasets/<id>.json`:
 
-- source type (`socrata` API or `csv`), endpoint, fields, cursor field, date field;
-- timezone and field rules: target name, type (`text`, `integer`, `number`, `timestamp`), required, key, date,
-  case, placeholders, `zip5` format, allowed values, numeric range, `notBefore` another timestamp;
-- dimensions to aggregate (for example `agency`, `problem`, `borough`);
+- source type (`socrata` API, `csv`, or `json`/NDJSON from a path or HTTP URL), fields, cursor field, optional
+  date field;
+- timezone and field rules: target name, type (`text`, `integer`, `number`, `timestamp`, `boolean`), required,
+  key, date, case, placeholders, `zip5` format, regex `pattern`, `valueMap`, allowed values, numeric range,
+  `notBefore` another timestamp;
+- optional date: a dataset with no date field uses load time, so snapshots still get counts and charts;
+- zero or more dimensions to aggregate (for example `agency`, `problem`, `borough`);
 - dashboard text and which dimension fills each KPI, bar chart, and ranking table.
+
+Supported data shape: one flat record table with a key, typed fields, optional time, and countable dimensions.
+Nested or relational data, multi-sheet files, and derived columns are not part of the current manifest model.
 
 The manifest validator in `pipeline/src/manifest.ts` rejects unsafe or incomplete configs. DuckDB SQL is
 generated from the manifest, so adding a dataset needs no pipeline code. The same rules produce reject
@@ -39,13 +45,14 @@ The generic serving model (migration `0002_generic_datasets.sql`) is:
 | `silver.rejects` | Quarantined rows with reasons, payload, and dataset id. Deduplicated per dataset. |
 | `gold.daily_counts` | Counts per dataset and local day. |
 | `gold.dimension_counts` | Counts per dataset, dimension, and value. |
-| `meta.pipeline_runs` | Run log with `dataset_id` (default `nyc311`). |
+| `meta.pipeline_runs` | Run log with `dataset_id`. Default for old rows is `nyc311`; new runs always set it. |
 | `meta.ingest_state` | Cursor and watermark per dataset id. |
 
 Generic API routes: `/api/datasets`, and `/api/overview`, `/api/daily`, `/api/dimension?name=`, `/api/runs`,
 `/api/runs/latest`, all taking optional `?dataset=<id>` (default from `DEFAULT_DATASET` or `nyc311`).
-`/api/boroughs` and `/api/top-problems` stay as compatibility aliases. The dashboard reads the manifest
-through `/api/overview` and switches labels, KPIs, bar dimension, and ranking dimension per dataset.
+No dataset name is hardcoded: when `?dataset` and `DEFAULT_DATASET` are absent, the API uses the first
+registered dataset. NYC aliases `/api/boroughs` and `/api/top-problems` were removed. The dashboard reads the
+manifest through `/api/overview` and switches labels, KPIs, bar dimension, and ranking dimension per dataset.
 
 Rollout uses an expand/contract pattern: the old NYC tables and code stay in place until the generic tables
 are loaded and the new Worker + Pages build are live. A later migration drops the legacy tables.
