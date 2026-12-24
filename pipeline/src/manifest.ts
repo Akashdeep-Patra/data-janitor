@@ -56,6 +56,8 @@ export interface DatasetManifest {
   timezone: string;
   fields: FieldDef[];
   dimensions: string[];
+  /** Optional expected total rows; used only to show backfill progress. */
+  expectedRecords?: number;
   dashboard: DashboardDef;
 }
 
@@ -158,6 +160,9 @@ export function validateManifest(input: unknown): DatasetManifest {
     fail("source.dateField must match the date field source");
   }
 
+  if (m.expectedRecords !== undefined && (!Number.isFinite(m.expectedRecords) || m.expectedRecords <= 0)) {
+    fail("expectedRecords must be a positive number");
+  }
   if (!Array.isArray(m.dimensions)) fail("dimensions must be an array");
   for (const dim of m.dimensions) if (!targets.has(dim)) fail(`dimension "${dim}" is not a target field`);
   const d = m.dashboard;

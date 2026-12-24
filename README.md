@@ -33,8 +33,8 @@ Everything runs on free plans. No credit card is needed.
   - the latest 90 days of detail rows in `silver.service_requests`,
   - dimensions, rejects, and run logs in `silver.*` and `meta.*`.
 - Reads the dataset manifest (`datasets/<id>.json`) for source, fields, cleaning rules, dimensions, and dashboard labels.
-- Exposes read-only JSON endpoints from a Cloudflare Worker, with `?dataset=<id>` on data routes.
-- Shows one dashboard page: total requests, date range, agencies, problem types, daily volume, borough split, top problems, latest run quality, and recent runs.
+- Exposes read-only JSON endpoints from a Cloudflare Worker, with `?dataset=<id>` on data routes. `/api/system` returns live system state, manifests, capabilities, quality, and runs.
+- Shows one dashboard with two views: a dataset overview (totals, daily chart, bar chart, ranking, run quality) and a **System map** (architecture flow, dataset catalog with backfill progress, field schemas, cleaning capabilities, reject reasons, and runs across datasets).
 - Runs a full backfill that can stop and resume. It runs a daily incremental update around a saved watermark.
 - Keeps agent memory in the repo with ICM (`icm/`, lessons, graph).
 
