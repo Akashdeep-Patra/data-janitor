@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const repoRootDefault = fileURLToPath(new URL("../../", import.meta.url));
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DATASET_ID = /^[a-z0-9][a-z0-9-]*$/;
+export const SOURCE_TYPES = ["socrata", "rest", "csv", "json", "parquet"] as const;
 
 export type FieldType = "text" | "integer" | "number" | "timestamp" | "boolean";
 
@@ -23,19 +24,54 @@ export interface FieldDef {
   min?: number;
   max?: number;
   notBefore?: string;
+  /** Split a text value on this separator and count each token as a dimension value. */
+  split?: string;
+}
+
+export interface RestPagination {
+  /** "page" increments a page number; "offset" increments a row offset. Default "offset". */
+  style?: "page" | "offset";
+  /** Query parameter for the page number or row offset. Default "page" or "offset". */
+  param?: string;
+  /** Optional query parameter for the page size. */
+  limitParam?: string;
+  /** Rows requested per page. Default 1000, max 50000. */
+  pageSize?: number;
+  /** First page number or offset. Default 1 for page style, 0 for offset style. */
+  start?: number;
+  /** Dot path to the array of rows in the response. Default: the response itself. */
+  rowsPath?: string;
 }
 
 export interface SourceDef {
-  type: "socrata" | "csv" | "json";
+  type: "socrata" | "rest" | "csv" | "json" | "parquet";
   /** Socrata API resource endpoint. */
   endpoint?: string;
-  /** Local path for csv/json sources. */
+  /** Local path for file sources. */
   path?: string;
-  /** Direct HTTP(S) URL for csv/json sources. */
+  /** Direct HTTP(S) URL for rest and file sources. */
   url?: string;
   fields: string[];
   cursorField?: string;
   dateField?: string;
+  /** Fixed query parameters sent with every REST request. */
+  params?: Record<string, string>;
+  /** Pagination settings for REST sources. */
+  pagination?: RestPagination;
+}
+
+export interface DashboardBar {
+  dimension: string;
+  label: string;
+  title: string;
+}
+
+export interface DashboardRanking {
+  dimension: string;
+  label: string;
+  title: string;
+  itemLabel: string;
+  limit: number;
 }
 
 export interface DashboardDef {
@@ -43,8 +79,10 @@ export interface DashboardDef {
   lede: string;
   sourceNote: string;
   kpis: { dimension: string; label: string; hint: string }[];
-  bar?: { dimension: string; label: string; title: string };
-  ranking?: { dimension: string; label: string; title: string; itemLabel: string; limit: number };
+  bar?: DashboardBar;
+  ranking?: DashboardRanking;
+  bars?: DashboardBar[];
+  rankings?: DashboardRanking[];
 }
 
 export interface DatasetManifest {
@@ -74,12 +112,12 @@ export function validateManifest(input: unknown): DatasetManifest {
   for (const key of ["title", "description", "sourceUrl", "timezone"] as const) {
     if (typeof m[key] !== "string" || m[key].trim() === "") fail(`${key} is required`);
   }
-  if (!/^(UTC|[A-Za-z_]+(?:\/[A-Za-z_+-]+)+)$/.test(m.timezone)) {
+  if (!/^(UTC|[A-Za-z_]+(?:[/][A-Za-z_+-]+)+)$/.test(m.timezone)) {
     fail("timezone must be UTC or look like Area/City");
   }
   if (!Array.isArray(m.fields) || m.fields.length === 0) fail("fields must be a non-empty array");
-  if (!m.source || !["socrata", "csv", "json"].includes(m.source.type)) {
-    fail("source.type must be socrata, csv or json");
+  if (!m.source || !(SOURCE_TYPES as readonly string[]).includes(m.source.type)) {
+    fail(`source.type must be one of ${SOURCE_TYPES.join(", ")}`);
   }
   if (!Array.isArray(m.source.fields) || m.source.fields.length === 0) fail("source.fields is required");
   for (const f of m.source.fields) if (typeof f !== "string" || !f) fail("source.fields entries must be strings");
@@ -92,6 +130,40 @@ export function validateManifest(input: unknown): DatasetManifest {
     }
     if (m.source.dateField && !m.source.fields.includes(m.source.dateField)) {
       fail("socrata source.dateField must be in source.fields");
+    }
+  } else if (m.source.type === "rest") {
+    if (typeof m.source.url !== "string" || !/^https?:\/\//.test(m.source.url)) {
+      fail("rest source.url must be an http(s) URL");
+    }
+    if (m.source.params !== undefined) {
+      if (!m.source.params || typeof m.source.params !== "object" || Array.isArray(m.source.params)) {
+        fail("rest source.params must be an object of strings");
+      }
+      for (const [key, value] of Object.entries(m.source.params)) {
+        if (!key || typeof value !== "string") fail("rest source.params entries must be strings");
+      }
+    }
+    const p = m.source.pagination;
+    if (p !== undefined) {
+      if (!p || typeof p !== "object") fail("rest source.pagination must be an object");
+      if (p.style !== undefined && p.style !== "page" && p.style !== "offset") {
+        fail("pagination.style must be page or offset");
+      }
+      if (p.param !== undefined && (typeof p.param !== "string" || !p.param)) {
+        fail("pagination.param must be a non-empty string");
+      }
+      if (p.limitParam !== undefined && (typeof p.limitParam !== "string" || !p.limitParam)) {
+        fail("pagination.limitParam must be a non-empty string");
+      }
+      if (p.pageSize !== undefined && (!Number.isInteger(p.pageSize) || p.pageSize < 1 || p.pageSize > 50_000)) {
+        fail("pagination.pageSize must be an integer from 1 to 50000");
+      }
+      if (p.start !== undefined && (!Number.isInteger(p.start) || p.start < 0)) {
+        fail("pagination.start must be a non-negative integer");
+      }
+      if (p.rowsPath !== undefined && (typeof p.rowsPath !== "string" || !p.rowsPath)) {
+        fail("pagination.rowsPath must be a non-empty string");
+      }
     }
   } else {
     if (!m.source.path && !(typeof m.source.url === "string" && /^https?:\/\//.test(m.source.url))) {
@@ -134,6 +206,13 @@ export function validateManifest(input: unknown): DatasetManifest {
         fail(`pattern is not a valid regular expression (${f.target})`);
       }
     }
+    if (f.split !== undefined) {
+      if (f.type !== "text") fail(`split only applies to text (${f.target})`);
+      if (typeof f.split !== "string" || f.split.length === 0 || f.split.length > 8) {
+        fail(`split must be a non-empty string of at most 8 characters (${f.target})`);
+      }
+      if (/[\u0000-\u001f]/.test(f.split)) fail(`split cannot contain control characters (${f.target})`);
+    }
     if (f.valueMap !== undefined) {
       if (f.type !== "text" || !f.valueMap || typeof f.valueMap !== "object") {
         fail(`valueMap must be an object on a text field (${f.target})`);
@@ -174,7 +253,29 @@ export function validateManifest(input: unknown): DatasetManifest {
   };
   for (const k of d.kpis ?? []) checkDim(k.dimension, "kpis");
   if (d.bar) checkDim(d.bar.dimension, "bar");
-  if (d.ranking) checkDim(d.ranking.dimension, "ranking");
+  if (d.ranking) {
+    checkDim(d.ranking.dimension, "ranking");
+    if (d.ranking.limit !== undefined && (!Number.isInteger(d.ranking.limit) || d.ranking.limit < 1 || d.ranking.limit > 100)) {
+      fail("ranking limit must be an integer from 1 to 100");
+    }
+  }
+  if (d.bars !== undefined) {
+    if (!Array.isArray(d.bars)) fail("dashboard.bars must be an array");
+    for (const bar of d.bars) {
+      if (!bar || typeof bar !== "object") fail("dashboard.bars entries must be objects");
+      checkDim(bar.dimension, "bars");
+    }
+  }
+  if (d.rankings !== undefined) {
+    if (!Array.isArray(d.rankings)) fail("dashboard.rankings must be an array");
+    for (const ranking of d.rankings) {
+      if (!ranking || typeof ranking !== "object") fail("dashboard.rankings entries must be objects");
+      checkDim(ranking.dimension, "rankings");
+      if (ranking.limit !== undefined && (!Number.isInteger(ranking.limit) || ranking.limit < 1 || ranking.limit > 100)) {
+        fail("ranking limit must be an integer from 1 to 100");
+      }
+    }
+  }
   return m;
 }
 

@@ -24,6 +24,7 @@ interface ManifestField {
   min?: number;
   max?: number;
   notBefore?: string;
+  split?: string;
 }
 
 interface DatasetManifest {
@@ -32,7 +33,16 @@ interface DatasetManifest {
   description?: string;
   sourceUrl?: string;
   timezone?: string;
-  source?: { type?: string; endpoint?: string; path?: string; url?: string; fields?: string[]; cursorField?: string; dateField?: string };
+  source?: {
+    type?: string;
+    endpoint?: string;
+    path?: string;
+    url?: string;
+    fields?: string[];
+    cursorField?: string;
+    dateField?: string;
+    pagination?: { style?: string; pageSize?: number; rowsPath?: string };
+  };
   fields?: ManifestField[];
   dimensions: string[];
   expectedRecords?: number;
@@ -43,6 +53,8 @@ interface DatasetManifest {
     kpis?: { dimension: string; label: string; hint: string }[];
     bar?: { dimension: string; label: string; title: string };
     ranking?: { dimension: string; label: string; title: string; itemLabel: string; limit: number };
+    bars?: { dimension: string; label: string; title: string }[];
+    rankings?: { dimension: string; label: string; title: string; itemLabel: string; limit: number }[];
   };
 }
 
@@ -412,6 +424,7 @@ function fieldRules(f: ManifestField): string[] {
   if (f.allowed && f.allowed.length > 0) rules.push(`allowed values (${f.allowed.length})`);
   if (f.min !== undefined || f.max !== undefined) rules.push(`range ${f.min ?? "…"} to ${f.max ?? "…"}`);
   if (f.notBefore) rules.push(`not before ${f.notBefore}`);
+  if (f.split) rules.push(`multi-value split on "${f.split}"`);
   return rules;
 }
 
@@ -530,8 +543,10 @@ app.get("/api/system", async (c) => {
       capabilities: {
         sources: [
           { id: "socrata", label: "Socrata open-data API", detail: "Paged resumable backfill and date-watermark incremental sync" },
-          { id: "csv", label: "CSV path or URL", detail: "Manifest path or HTTP(S) URL; full refresh" },
-          { id: "json", label: "JSON / NDJSON path or URL", detail: "Array or newline-delimited JSON; full refresh" },
+          { id: "rest", label: "Paginated REST JSON", detail: "Page or offset pagination, fixed params, dot-path rows; dated incremental sync" },
+          { id: "csv", label: "CSV path or URL", detail: "Manifest path or HTTP(S) URL; dated incremental filter or full refresh" },
+          { id: "json", label: "JSON / NDJSON path or URL", detail: "Array or newline-delimited JSON; dated incremental filter or full refresh" },
+          { id: "parquet", label: "Parquet path or URL", detail: "Columnar file read by DuckDB; dated incremental filter or full refresh" },
         ],
         fieldTypes: ["text", "integer", "number", "timestamp", "boolean"],
         rules: [
@@ -546,6 +561,7 @@ app.get("/api/system", async (c) => {
           "allowed values",
           "min / max range",
           "not before another timestamp",
+          "multi-value dimensions (split)",
         ],
         flow: [
           "A manifest describes the source, fields, rules, dimensions, and dashboard",
