@@ -78,8 +78,9 @@ at 50,000.
 | Duplicate `unique_key` inside one page | Keep the last row | `duplicatesRemoved` |
 | Unknown borough | Set `borough = NULL`; gold uses `Unknown` | — |
 
-Rejected rows are written to `silver.rejected_rows` with the original source fields and reason array. A unique
-index on payload hash plus reasons stops duplicate quarantines when the same page is fetched again.
+Rejected rows are written to `silver.rejects` with the original source fields, dataset id, and reason array. A
+unique index on dataset id, payload hash, and reasons stops duplicate quarantines when the same page is fetched
+again.
 
 ## 4. Observed results on real data
 
@@ -91,7 +92,7 @@ These are measured observations, not assumptions:
 | Live dry-run, 50,000 latest rows | 50,000 accepted, 0 rejected, 0 duplicates; 53 rows repaired because `closed_date < created_date` |
 | Two bounded backfill pages of 250 rows | 250 + 250 accepted; cursor moved and resumed; 0 rejects |
 | Fixture load twice | First load added 40 rows; second load added 0 (idempotent) |
-| Full backfill (in progress) | About 3,065 rows/s steady state; loaded rows and run notes are visible in the dashboard and `meta.pipeline_runs` |
+| Full NYC 311 backfill | 23,585,326 rows by source count; loaded rows, progress, and run notes are visible in the dashboard and `meta.pipeline_runs` |
 
 Final counts for repairs, duplicates, and rejects are recorded in `meta.pipeline_runs.notes` and the
 dashboard. Rejects are rare in the public feed. Impossible closure dates and out-of-bounds values are repaired
