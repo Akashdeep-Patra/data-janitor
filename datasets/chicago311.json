@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "chicago311",
+  "title": "Chicago 311 Service Requests",
+  "description": "Service requests from Chicago departments, 2019 to present, loaded through the same manifest engine as NYC 311.",
+  "sourceUrl": "https://data.cityofchicago.org/Service-Requests/311-Service-Requests/v6vf-nfxy",
+  "source": {
+    "type": "socrata",
+    "endpoint": "https://data.cityofchicago.org/resource/v6vf-nfxy.json",
+    "fields": [":id", "sr_number", "sr_type", "status", "created_date", "closed_date", "created_department", "zip_code", "ward", "community_area", "latitude", "longitude"],
+    "cursorField": ":id",
+    "dateField": "created_date"
+  },
+  "timezone": "America/Chicago",
+  "fields": [
+    { "source": "sr_number", "target": "sr_number", "type": "text", "required": true, "key": true },
+    { "source": "created_date", "target": "created_at", "type": "timestamp", "required": true, "date": true },
+    { "source": "closed_date", "target": "closed_at", "type": "timestamp", "notBefore": "created_at" },
+    { "source": "sr_type", "target": "request_type", "type": "text", "required": true, "case": "upper" },
+    { "source": "status", "target": "status", "type": "text", "case": "title" },
+    { "source": "created_department", "target": "department", "type": "text", "case": "title" },
+    { "source": "zip_code", "target": "zip", "type": "text", "format": "zip5" },
+    { "source": "ward", "target": "ward", "type": "text" },
+    { "source": "community_area", "target": "community_area", "type": "text" },
+    { "source": "latitude", "target": "latitude", "type": "number", "min": 41.6, "max": 42.1 },
+    { "source": "longitude", "target": "longitude", "type": "number", "min": -87.95, "max": -87.5 }
+  ],
+  "dimensions": ["request_type", "status", "department", "ward"],
+  "expectedRecords": 15169454,
+  "dashboard": {
+    "headline": "Chicago 311 requests, the same engine.",
+    "lede": "A second real public dataset with different fields, a different timezone, and multiple charts from one manifest.",
+    "sourceNote": "Source: Chicago Open Data · 2019 to present",
+    "kpis": [
+      { "dimension": "request_type", "label": "Request types", "hint": "Normalized uppercase request types" },
+      { "dimension": "department", "label": "Departments", "hint": "Distinct creating departments" }
+    ],
+    "bars": [
+      { "dimension": "status", "label": "Status", "title": "Requests by status" },
+      { "dimension": "department", "label": "Department", "title": "Requests by department" }
+    ],
+    "rankings": [
+      { "dimension": "request_type", "label": "Ranking", "title": "Top request types", "itemLabel": "Request type", "limit": 10 },
+      { "dimension": "ward", "label": "Wards", "title": "Top wards", "itemLabel": "Ward", "limit": 10 }
+    ]
+  }
+}

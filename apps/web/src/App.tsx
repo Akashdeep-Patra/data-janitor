@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   Area,
   AreaChart,
@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  chooseDataset,
   fetchDaily,
   fetchDatasets,
   fetchDimension,
@@ -78,10 +79,8 @@ export default function App() {
   useEffect(() => {
     const list = datasets.data;
     if (!list || list.length === 0) return;
-    if (selected && list.some((item) => item.id === selected)) return;
-    const preferred =
-      list.find((item) => item.isDefault) ?? list.find((item) => item.id === DEFAULT_DATASET);
-    setSelected((preferred ?? list[0]).id);
+    const next = chooseDataset(list, selected, DEFAULT_DATASET);
+    if (next !== selected) setSelected(next);
   }, [datasets.data, selected]);
 
   const overview = useQuery({
@@ -90,24 +89,27 @@ export default function App() {
     enabled: Boolean(selected),
   });
   const dashboard: DashboardConfig = overview.data?.dataset.dashboard ?? {};
-  const barDim = dashboard.bar?.dimension;
-  const rankDim = dashboard.ranking?.dimension;
-  const rankLimit = dashboard.ranking?.limit ?? 10;
+  const barConfigs = dashboard.bars ?? (dashboard.bar ? [dashboard.bar] : []);
+  const rankingConfigs = dashboard.rankings ?? (dashboard.ranking ? [dashboard.ranking] : []);
 
   const daily = useQuery({
     queryKey: ["daily", selected, 60],
     queryFn: () => fetchDaily(selected, 60),
     enabled: overview.isSuccess,
   });
-  const bars = useQuery({
-    queryKey: ["dimension", selected, barDim],
-    queryFn: () => fetchDimension(selected, barDim!, 10),
-    enabled: overview.isSuccess && Boolean(barDim),
+  const barQueries = useQueries({
+    queries: barConfigs.map((bar) => ({
+      queryKey: ["dimension", selected, bar.dimension, 10],
+      queryFn: () => fetchDimension(selected, bar.dimension, 10),
+      enabled: overview.isSuccess,
+    })),
   });
-  const ranking = useQuery({
-    queryKey: ["dimension", selected, rankDim, rankLimit],
-    queryFn: () => fetchDimension(selected, rankDim!, rankLimit),
-    enabled: overview.isSuccess && Boolean(rankDim),
+  const rankingQueries = useQueries({
+    queries: rankingConfigs.map((ranking) => ({
+      queryKey: ["dimension", selected, ranking.dimension, ranking.limit ?? 10],
+      queryFn: () => fetchDimension(selected, ranking.dimension, ranking.limit ?? 10),
+      enabled: overview.isSuccess,
+    })),
   });
   const runs = useQuery({
     queryKey: ["runs", selected, 8],
@@ -300,84 +302,91 @@ export default function App() {
                   )}
                 </article>
 
-                {dashboard.bar && (
-                  <article className="panel chart-panel">
-                    <header className="panel-head">
-                      <div>
-                        <p className="label">{dashboard.bar.label}</p>
-                        <h2>{dashboard.bar.title}</h2>
-                      </div>
-                    </header>
-                    {bars.isLoading ? (
-                      <p className="hint">Loading…</p>
-                    ) : (
-                      <div className="chart">
-                        <ResponsiveContainer width="100%" height={260}>
-                          <BarChart data={bars.data ?? []} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 0 }}>
-                            <CartesianGrid stroke="#e3dccd" strokeDasharray="3 3" horizontal={false} />
-                            <XAxis type="number" hide />
-                            <YAxis
-                              type="category"
-                              dataKey="value"
-                              width={112}
-                              tick={{ fontSize: 11, fill: "#3d423b" }}
-                              tickLine={false}
-                              axisLine={false}
-                            />
-                            <Tooltip
-                              cursor={{ fill: "rgba(15,111,104,0.06)" }}
-                              contentStyle={{
-                                background: "#fffdf8",
-                                border: "1px solid #d9d2c3",
-                                borderRadius: 6,
-                                fontSize: 12,
-                              }}
-                            />
-                            <Bar dataKey="requests" radius={[0, 4, 4, 0]} barSize={18} isAnimationActive={false}>
-                              {(bars.data ?? []).map((entry, index) => (
-                                <Cell key={entry.value} fill={BAR_COLORS[index % BAR_COLORS.length]} />
-                              ))}
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
-                  </article>
-                )}
+                {barConfigs.map((bar, barIndex) => {
+                  const barQuery = barQueries[barIndex];
+                  const barData = barQuery?.data ?? [];
+                  return (
+                    <article key={`bar-${bar.dimension}-${barIndex}`} className="panel chart-panel">
+                      <header className="panel-head">
+                        <div>
+                          <p className="label">{bar.label}</p>
+                          <h2>{bar.title}</h2>
+                        </div>
+                      </header>
+                      {barQuery?.isLoading ? (
+                        <p className="hint">Loading…</p>
+                      ) : (
+                        <div className="chart">
+                          <ResponsiveContainer width="100%" height={260}>
+                            <BarChart data={barData} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 0 }}>
+                              <CartesianGrid stroke="#e3dccd" strokeDasharray="3 3" horizontal={false} />
+                              <XAxis type="number" hide />
+                              <YAxis
+                                type="category"
+                                dataKey="value"
+                                width={112}
+                                tick={{ fontSize: 11, fill: "#3d423b" }}
+                                tickLine={false}
+                                axisLine={false}
+                              />
+                              <Tooltip
+                                cursor={{ fill: "rgba(15,111,104,0.06)" }}
+                                contentStyle={{
+                                  background: "#fffdf8",
+                                  border: "1px solid #d9d2c3",
+                                  borderRadius: 6,
+                                  fontSize: 12,
+                                }}
+                              />
+                              <Bar dataKey="requests" radius={[0, 4, 4, 0]} barSize={18} isAnimationActive={false}>
+                                {barData.map((entry, index) => (
+                                  <Cell key={entry.value} fill={BAR_COLORS[index % BAR_COLORS.length]} />
+                                ))}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </section>
 
               <section className="panel-grid">
-                {dashboard.ranking && (
-                  <article className="panel wide">
-                    <header className="panel-head">
-                      <div>
-                        <p className="label">{dashboard.ranking.label}</p>
-                        <h2>{dashboard.ranking.title}</h2>
-                      </div>
-                      <p className="hint">Share of clean records</p>
-                    </header>
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>{dashboard.ranking.itemLabel}</th>
-                          <th className="num">Records</th>
-                          <th className="num">Share</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(ranking.data ?? []).map((row, index) => (
-                          <tr key={row.value}>
-                            <td className="hint">{String(index + 1).padStart(2, "0")}</td>
-                            <td>{row.value}</td>
-                            <td className="num">{NUMBER.format(row.requests)}</td>
-                            <td className="num">{percent(row.requests, overview.data.totalRequests)}</td>
+                {rankingConfigs.map((ranking, rankingIndex) => {
+                  const rankingData = rankingQueries[rankingIndex]?.data ?? [];
+                  return (
+                    <article key={`ranking-${ranking.dimension}-${rankingIndex}`} className="panel wide">
+                      <header className="panel-head">
+                        <div>
+                          <p className="label">{ranking.label}</p>
+                          <h2>{ranking.title}</h2>
+                        </div>
+                        <p className="hint">Share of clean records</p>
+                      </header>
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>{ranking.itemLabel}</th>
+                            <th className="num">Records</th>
+                            <th className="num">Share</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </article>
-                )}
+                        </thead>
+                        <tbody>
+                          {rankingData.map((row, index) => (
+                            <tr key={row.value}>
+                              <td className="hint">{String(index + 1).padStart(2, "0")}</td>
+                              <td>{row.value}</td>
+                              <td className="num">{NUMBER.format(row.requests)}</td>
+                              <td className="num">{percent(row.requests, overview.data.totalRequests)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </article>
+                  );
+                })}
 
                 <article className="panel quality">
                   <header className="panel-head">

@@ -78,15 +78,15 @@ Run from the repo root. A standalone `--` is accepted and ignored by the CLI.
 | `pnpm pipeline -- --help` | Show flags. | No |
 | `pnpm pipeline -- --dataset example-events --file data/samples/events.csv` | Load a CSV with another manifest. | Yes |
 | `pnpm pipeline -- --dataset example-inventory --file data/samples/inventory.csv` | Load a snapshot with no date column. | Yes |
-| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata, CSV, JSON, or NDJSON manifest in `datasets/<id>.json`. | Yes |
+| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata, REST, CSV, JSON/NDJSON, or Parquet manifest in `datasets/<id>.json`. | Yes |
 
 All commands accept `--dataset <id|manifest.json>`. Without it, the CLI uses `DATASET`, or the only manifest in
 `datasets/`. The manifest drives source, cleaning rules, dimensions, and aggregate counts; see `docs/datasets.md`.
 
-Migration `0002_generic_datasets.sql` added generic tables beside the legacy NYC tables. The live site uses
-only the generic tables: `meta.datasets`, `silver.records`, `silver.rejects`, `gold.daily_counts`,
-`gold.dimension_counts`, `meta.pipeline_runs`, and `meta.ingest_state`. Drop the legacy NYC tables in a later
-migration after a stable period.
+Migration `0002_generic_datasets.sql` added the generic tables. Migration `0003_drop_legacy.sql` dropped the
+legacy NYC-specific tables. The live site uses only the generic tables: `meta.datasets`, `silver.records`,
+`silver.rejects`, `gold.daily_counts`, `gold.dimension_counts`, `meta.pipeline_runs`, and
+`meta.ingest_state`. Migrations are safe to run again; applied files are skipped.
 
 Useful flags: `--limit N`, `--page-size N` (max 50000), `--lookback-days N`, `--window-days N`,
 `--out-dir DIR`, `--keep-raw`.
@@ -96,7 +96,7 @@ Notes:
 - Backfill logs one line per page to stderr: `[backfill] page N: +50000 rows, +50000 added, total ...`.
 - The run is resumable. Stop it at any time; run `--backfill` again to continue.
 - If a run fails, `meta.pipeline_runs` gets a `failed` row with notes. Committed pages stay committed.
-- The current live backfill started on 2026-12-24 at 18:08 UTC. Check progress with:
+- The current live NYC backfill started on 2026-12-24 at 18:08 UTC and resumed at 22:07 UTC. Check progress with:
 
 ```sql
 SELECT COALESCE(sum(record_count), 0) AS loaded_rows FROM gold.daily_counts WHERE dataset_id = 'nyc311';
@@ -122,10 +122,15 @@ npx --yes pnpm@10 dev:web                                # http://127.0.0.1:5173
 Checks:
 
 ```bash
+npx --yes pnpm@10 validate
 npx --yes pnpm@10 typecheck
 npx --yes pnpm@10 test
 npx --yes pnpm@10 --filter @janitor/web build
 ```
+
+`pnpm test` runs unit tests (transform rules, sources, manifest validation, web helpers) without a database.
+Database and Worker route tests run when `TEST_DATABASE_URL` is set and skip otherwise. Point it at a Neon
+branch or a local Postgres. CI uses a Postgres 17 service container and runs all tests plus a local load test.
 
 ## 5. Deploy the Worker
 
@@ -229,7 +234,8 @@ SELECT count(DISTINCT dataset_id) FROM meta.datasets;
 
 - `/api/datasets` marks `nyc311` as `isDefault: true`; the dashboard opens on it.
 - `/api/health` returns `latestRunAt`, `failedRuns24h`, `runningRuns`, and `stale`.
-
+- Health check script: `node scripts/check-health.mjs` exits 1 on API failure, stale data, or failed runs in
+  the last 24 hours.
 - Load test: `LOAD_TEST_REQUESTS=120 LOAD_TEST_CONCURRENCY=12 node scripts/load-test.mjs`
 
 ## 9. Observability and quotas
@@ -238,6 +244,9 @@ SELECT count(DISTINCT dataset_id) FROM meta.datasets;
   progress lines.
 - API: Worker logs in Cloudflare (`wrangler tail` or the dashboard), plus `/api/health` (database status,
   latest run time, failed runs in 24 hours, running jobs, and a `stale` flag after 48 hours without a run).
+- Alerting: `.github/workflows/health-check.yml` runs every 6 hours and on demand. It runs
+  `scripts/check-health.mjs`; on failure it opens a GitHub issue or comments on the open one. GitHub sends the
+  failure notice to repository watchers. The daily `pipeline` workflow also fails on errors.
 - Database: Neon console for storage, compute, and slow queries.
 - Free limits (December 2026): Neon Free 1 GB storage and 100 CU-hours/month; Workers Free 100k requests/day
   and 10 ms CPU; Hyperdrive Free 100k queries/day; Pages Free 500 builds/month.
@@ -252,6 +261,7 @@ SELECT count(DISTINCT dataset_id) FROM meta.datasets;
 | Backfill finished but incremental is blocked | Check `meta.ingest_state.backfill_done`. If false, run `--backfill` until it finishes. |
 | Need to rebuild from zero | Run `--reset --backfill` (destructive: clears silver, gold, dims, rejects, cursor). |
 | Incremental ran but data is stale | Check `NYC311_LOOKBACK_DAYS` and the latest run notes in `meta.pipeline_runs`. |
+| Health check fails or opens an issue | Read `curl -s https://janitor-api.adeep8961.workers.dev/api/health`, then check the latest row in `meta.pipeline_runs` and Worker logs. Fix the cause, then close the issue. |
 | Worker returns 503 `DATABASE_URL is not configured` | Check the Hyperdrive binding in `wrangler.toml` and that the Worker was deployed after adding it. |
 | Dashboard shows "API not connected" or CORS error | Check `ALLOWED_ORIGIN` equals the Pages origin and that the Worker was redeployed. Browser caches responses for 60s; hard reload. |
 | Wrangler refuses remote Neon for local Hyperdrive | Use the local dev script (`wrangler.local.toml`), or point Hyperdrive at a local Postgres. |
@@ -268,6 +278,7 @@ SELECT count(DISTINCT dataset_id) FROM meta.datasets;
   only. Migrations and loads still use the owner `DATABASE_URL`.
 - To rotate the role password, run `ALTER ROLE janitor_ro WITH LOGIN PASSWORD '<new>'` as the owner, then
   run `wrangler hyperdrive update c6ba94e823664535a97c47c40293ec21 --connection-string "postgresql://janitor_ro:<new>@<direct-host>:5432/neondb?sslmode=require"`.
+- Legacy NYC tables were dropped by migration `0003_drop_legacy.sql`; only the generic tables remain.
 - Retention: `silver.rejects` keeps quarantined rows for 90 days; prune older rejects with a monthly SQL
   step. `data/raw` is local-only and ignored by git. `silver.records` already keeps only the recent sync
   window (`SYNC_WINDOW_DAYS`, default 90).
@@ -280,10 +291,13 @@ DELETE FROM silver.rejects WHERE rejected_at < now() - interval '90 days';
 
 - [x] Create a read-only Neon role for the Worker (SELECT on `silver`, `gold`, `meta` only) and update the
       Hyperdrive connection string to that role.
-- [ ] Add alerting on `/api/health` and on failed runs in `meta.pipeline_runs`.
+- [x] Add alerting on `/api/health` and on failed runs in `meta.pipeline_runs` (health-check workflow and
+      `scripts/check-health.mjs`; opens or updates a GitHub issue).
 - [x] Push the repo and enable the GitHub Actions workflow with secrets.
-- [ ] Add Worker tests against a Neon branch.
-- [ ] Add a `Cache-Control`/CDN caching decision: JSON currently sends `Cache-Control: public, max-age=60`,
-      but Cloudflare cache rules are not configured, so every request still reaches the Worker and database.
-- [ ] Add a custom domain and tighten `ALLOWED_ORIGIN` to it.
+- [x] Add Worker route tests and database integration tests (CI runs them against a Postgres service).
+- [x] Decide CORS and caching: `ALLOWED_ORIGIN` is the Pages origin only. JSON sends
+      `Cache-Control: public, max-age=60`. Edge cache rules need a Cloudflare zone; the account has no zone,
+      so responses reach the Worker. Add a custom domain before adding cache rules.
+- [ ] Add a custom domain and tighten `ALLOWED_ORIGIN` to it. Blocked: the Cloudflare account has no zone or
+      domain yet. Create or add a zone, attach it to the Worker/Pages project, then update `ALLOWED_ORIGIN`.
 - [x] Decide the retention policy for `silver.rejects` and `data/raw` (90 days; local-only raw).

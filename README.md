@@ -36,8 +36,9 @@ Public datasets are big, inconsistent, and hard to trust. Data Janitor takes one
 - **A live API and dashboard.** One Cloudflare Worker reads Neon. One React dashboard shows the data and the system itself.
 - **Any dataset.** Add a JSON manifest. The pipeline, schema, API, and dashboard all read it. No dataset names live in code.
 
-The live demo uses **NYC 311 Service Requests** (about 23.6 million rows), plus two tiny example datasets to show
-CSV and no-date sources. Swap in your own dataset by adding one manifest file.
+The live demo uses **NYC 311 Service Requests** (about 23.6 million rows) and **Chicago 311 Service Requests**
+(a second real dataset with different fields, bounds, timezone, and multi-panel dashboard), plus two tiny
+example datasets to show CSV and no-date sources. Swap in your own dataset by adding one manifest file.
 
 | Use it now | Link |
 | --- | --- |
@@ -52,8 +53,9 @@ CSV and no-date sources. Swap in your own dataset by adding one manifest file.
 
 Open the **[live dashboard](https://data-janitor-6bu.pages.dev)**. No account. No install. It is public and read-only.
 
-1. Use the dataset picker to switch between **NYC 311**, **Community events**, and **Inventory snapshot**.
-2. Look at the **Dataset overview**: clean rows, rejects, daily chart, bar chart, top ranking, and run quality.
+1. Use the dataset picker to switch between **NYC 311**, **Chicago 311**, **Community events**, and
+   **Inventory snapshot**.
+2. Look at the **Dataset overview**: clean rows, rejects, daily chart, bar charts, top rankings, and run quality.
 3. Open **System map**: see the architecture flow, every dataset card, backfill progress, field schemas, cleaning
    rules, reject reasons, capabilities, and runs across all datasets.
 
@@ -65,8 +67,8 @@ Open the **[live dashboard](https://data-janitor-6bu.pages.dev)**. No account. N
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| **One manifest per dataset.** Source, fields, rules, dimensions, and dashboard text in JSON. | **Socrata, CSV, JSON and NDJSON.** Local file or HTTP URL. Snapshots with no date column work. | **Visible data quality.** Rejects have reasons. Repairs are counted. Every run is logged. | **Resumable backfill.** Save a cursor after each page. Stop and continue without losing a row. |
-| **Any dataset.** Switch datasets from one picker. Labels and charts change to match. | **System map.** The dashboard shows the live system: totals, progress, schemas, rules, and runs. | **Edge API.** Cloudflare Worker + Hyperdrive + Neon, with a strict CORS allowlist. | **Free-tier friendly.** 23.6M rows go through DuckDB. Neon stores only what the dashboard needs. |
+| **One manifest per dataset.** Source, fields, rules, dimensions, and dashboard text in JSON. | **Socrata, REST, CSV, JSON/NDJSON and Parquet.** Local file or HTTP URL. Snapshots with no date column work. | **Visible data quality.** Rejects have reasons. Repairs are counted. Every run is logged. | **Resumable backfill.** Save the cursor in the same transaction as the page. Stop and continue without losing a row. |
+| **Any dataset.** Switch datasets from one picker. Labels and charts change to match. | **System map.** The dashboard shows the live system: totals, progress, schemas, rules, and runs. | **Edge API.** Cloudflare Worker + Hyperdrive + Neon read-only role, with a strict CORS allowlist. | **Free-tier friendly.** 23.6M rows go through DuckDB. Neon stores only what the dashboard needs. |
 
 **Cleaning rules you can declare**
 
@@ -76,12 +78,18 @@ Open the **[live dashboard](https://data-janitor-6bu.pages.dev)**. No account. N
 - ZIP and coordinate checks, numeric bounds
 - Duplicate detection on a key field (keeps the latest row)
 - Multi-dimension counts from a single field
+- Multi-value dimensions: split one text field on a separator and count each token
+- One or more bar charts and ranking tables from the manifest
 
 **Sources you can declare**
 
-- `socrata` — paginated SODA API with backfill and incremental cursors
+- `socrata` — paginated SODA API with resumable backfill and incremental sync
+- `rest` — paginated JSON API (page or offset), fixed params, dot-path rows, dated incremental sync
 - `csv` — local path or HTTP URL
 - `json` / `ndjson` — local path or HTTP URL
+- `parquet` — local path or HTTP URL, read by DuckDB
+
+Dated CSV, JSON, and Parquet sources support `--incremental` with a date filter.
 
 ---
 
@@ -94,23 +102,29 @@ Add `datasets/my-data.json`:
   "schemaVersion": 1,
   "id": "my-data",
   "title": "My public dataset",
-  "source": { "type": "csv", "path": "data/samples/events.csv" },
+  "description": "A short line about what this data shows.",
+  "sourceUrl": "data/samples/events.csv",
+  "source": {
+    "type": "csv",
+    "path": "data/samples/events.csv",
+    "fields": ["event_id", "event_date", "category", "venue", "tickets"]
+  },
+  "timezone": "UTC",
   "fields": [
-    { "name": "id", "source": "event_id", "type": "string", "required": true, "key": true },
-    { "name": "category", "source": "category", "type": "string" },
-    { "name": "venue", "source": "venue", "type": "string" },
-    { "name": "attendees", "source": "attendees", "type": "integer", "min": 0 },
-    { "name": "date", "source": "date", "type": "date" }
+    { "source": "event_id", "target": "id", "type": "integer", "required": true, "key": true },
+    { "source": "event_date", "target": "event_at", "type": "timestamp", "required": true, "date": true },
+    { "source": "category", "target": "category", "type": "text", "required": true, "case": "upper", "split": ";" },
+    { "source": "venue", "target": "venue", "type": "text", "case": "title" },
+    { "source": "tickets", "target": "attendees", "type": "integer", "min": 0 }
   ],
-  "dimensions": [
-    { "id": "category", "label": "Category", "source": "category" },
-    { "id": "venue", "label": "Venue", "source": "venue" }
-  ],
+  "dimensions": ["category", "venue"],
   "dashboard": {
     "headline": "My dataset, cleaned.",
-    "description": "A short line about what this data shows.",
+    "lede": "A short line about what this data shows.",
     "sourceNote": "Source: local CSV sample",
-    "totalsLabel": "Events"
+    "kpis": [{ "dimension": "venue", "label": "Venues", "hint": "Distinct venues" }],
+    "bars": [{ "dimension": "category", "label": "Category", "title": "Events by category" }],
+    "rankings": [{ "dimension": "venue", "label": "Ranking", "title": "Top venues", "itemLabel": "Venue", "limit": 10 }]
   }
 }
 ```
@@ -136,11 +150,14 @@ git clone https://github.com/Akashdeep-Patra/data-janitor.git
 cd data-janitor
 npx --yes pnpm@10 install
 
-# Checks (no database needed)
+# Checks (unit tests need no database; database tests skip without TEST_DATABASE_URL)
 npx --yes pnpm@10 validate
 npx --yes pnpm@10 typecheck
 npx --yes pnpm@10 test
 npx --yes pnpm@10 build
+
+# Database + Worker route tests against a test database (CI uses a Postgres service)
+TEST_DATABASE_URL="postgresql://..." npx --yes pnpm@10 test
 
 # Dry-run on sample files (no database needed)
 npx --yes pnpm@10 pipeline -- --dataset nyc311 --file data/samples/nyc311-sample.json --dry-run
@@ -198,8 +215,8 @@ Set `ALLOWED_ORIGIN` in `apps/worker/wrangler.toml` to your Pages URL. Full step
 
 - **Read-only public demo.** No login and no writes. Only public open data is stored. Address, city, precinct,
   and narrative fields are dropped.
-- **NYC 311 backfill is live.** The dashboard shows the live row count and progress bar. The API serves clean rows
-  as they load.
+- **Two real datasets are live.** NYC 311 has a full-history backfill. Chicago 311 has a verified manifest and a
+  bounded live load; run `--dataset chicago311 --backfill` to fill its history.
 - **Small examples are fixtures.** `example-events` and `example-inventory` prove other dataset shapes work.
 - **Open source.** MIT license. Fork it, add a manifest, ship it.
 
@@ -239,19 +256,21 @@ Manifest (datasets/<id>.json)
 **Project layout**
 
 ```text
-datasets/                 manifest per dataset (nyc311, example-events, example-inventory)
+datasets/                 manifest per dataset (nyc311, chicago311, example-events, example-inventory)
 pipeline/                 extract → DuckDB clean → Neon load CLI
   src/manifest.ts         manifest loader and validation
   src/validate.ts         `datasets validate` command
-  src/extract.ts          Socrata, CSV, JSON/NDJSON fetch and cursors
-  src/transform.ts        DuckDB rules and quarantine output
-  src/load.ts             per-page transaction, upserts, gold updates
+  src/extract.ts          Socrata and paginated REST fetch, cursors, date helpers
+  src/transform.ts        DuckDB rules (JSON/NDJSON/CSV/Parquet) and quarantine output
+  src/load.ts             per-page transaction, upserts, gold updates, split dimensions
   src/cli.ts              backfill, incremental, file, dry-run modes
   src/migrate.ts          SQL migration runner
-apps/worker/              Cloudflare Worker API (Hono, pg, Hyperdrive)
-apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts)
+  src/*.test.ts           transform, sources, and database integration tests
+apps/worker/              Cloudflare Worker API (Hono, pg, Hyperdrive) + route tests
+apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts) + tests
 db/migrations/            versioned SQL schema
 scripts/load-test.mjs     small read-load test for the API
+scripts/check-health.mjs  health check used by the alert workflow
 data/samples/             sample rows for offline tests
 docs/                     architecture, operations, performance, research, datasets, goal
 ```
@@ -266,6 +285,7 @@ docs/                     architecture, operations, performance, research, datas
 | `GET /api/daily?dataset=<id>&days=<n>` | Recent daily counts |
 | `GET /api/dimension?dataset=<id>&name=<dim>&limit=<n>` | Top values for one dimension |
 | `GET /api/runs?dataset=<id>&limit=<n>` | Recent pipeline runs |
+| `GET /api/runs/latest?dataset=<id>` | Latest pipeline run |
 | `GET /api/system` | Live system totals, capabilities, dataset catalog, progress, schemas, rejects, runs |
 
 </details>
