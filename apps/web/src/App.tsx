@@ -656,6 +656,7 @@ export default function App() {
                     <h2>Recent runs across all datasets</h2>
                   </div>
                 </header>
+                <div className="table-wrap">
                 <table className="table">
                   <thead>
                     <tr>
@@ -686,6 +687,7 @@ export default function App() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </section>
             </>
           )}

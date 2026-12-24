@@ -310,8 +310,13 @@ app.get("/api/daily", async (c) => {
     const result = await pool.query<{ day: string; requests: number }>(
       `
       SELECT to_char(day, 'YYYY-MM-DD') AS day, record_count::int AS requests
-      FROM gold.daily_counts
-      WHERE dataset_id = $1 AND day >= current_date - $2::int
+      FROM (
+        SELECT day, record_count
+        FROM gold.daily_counts
+        WHERE dataset_id = $1
+        ORDER BY day DESC
+        LIMIT $2
+      ) recent
       ORDER BY day
       `,
       [dataset.id, days],
