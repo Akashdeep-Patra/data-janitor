@@ -1,0 +1,15 @@
+# Lessons Learned
+
+Auto-created by icm init. Agent saves lessons here automatically. Stale snapshot-era lessons were replaced on 2026-12-24 after the incremental design was verified.
+
+- [2026-12-24] [01-problem] [pinned] Data Janitor goal: full NYC 311 history (23.6M rows) -> DuckDB SQL cleaning -> Neon free Postgres + Cloudflare Worker API -> Cloudflare Pages dashboard; no card, so no R2.
+- [2026-12-24] [02-planning] [pinned] Design is incremental per-page ELT: resumable `:id` backfill cursor, watermark + lookback incremental, 90-day silver window, full-history gold aggregates, rejects and run log in `meta`. The snapshot/bronze design is retired.
+- [2026-12-24] [02-planning] [pinned] Stack is TypeScript + DuckDB `2.0.1-r.2`: 50k-row dry-run used 1.81 s CPU vs 11.16 s wall; steady live backfill ~3,065 rows/s. Python, Go, and Rust were rejected on toolchain, bindings, or maintenance cost.
+- [2026-12-24] [03-implementation] Run pipeline from repo root as `npx --yes pnpm@10 pipeline -- ...`; relative `--file` paths resolve from repo root first. Use `--backfill`, `--incremental`, `--file`, `--dry-run`, `--limit`.
+- [2026-12-24] [03-implementation] Socrata timestamps are local `America/New_York`; convert with DuckDB `AT TIME ZONE`. `complaint_type` maps to `problem`. Gold counts are added only for newly inserted keys (`xmax = 0`).
+- [2026-12-24] [03-implementation] Hyperdrive must use the direct Neon string, not the pooled one. Local Worker uses `apps/worker/wrangler.local.toml` without Hyperdrive and creates/closes a small `pg` pool per request.
+- [2026-12-24] [04-testing] [pinned] Verified 2026-12-24: `typecheck` passes, 2 DuckDB transform tests pass, web build succeeds, fixture dry-run 40/40, 50k live dry-run 50,000/50,000 (53 invalid closure dates repaired), bounded backfill pages resumed, fixture reload added 0 rows, gold sums matched (540), load tests at c=12 and c=24 had 0 errors (p50 ~116-130 ms, p95 ~540-570 ms), CORS allowlist and Pages HTML 200 checked.
+- [2026-12-24] [04-testing] [pinned] Neon project `data-janitor` (`broad-waterfall-83658554`, `aws-us-east-1`) migrated; Hyperdrive `janitor-db` created; Worker https://janitor-api.adeep8961.workers.dev and Pages https://data-janitor-6bu.pages.dev deployed. Full backfill runs in background and checkpoints every 50k page.
+- [2026-12-24] [04-testing] Load-test concurrency loop must increment the shared index before `await`; otherwise workers duplicate requests and counts are wrong. Fixed in `scripts/load-test.mjs` and re-verified (60 requests, 0 errors).
+- [2026-12-24] [04-testing] [pinned] Local pnpm shim is broken; run pnpm commands with `npx --yes pnpm@10` until the pnpm install is repaired.
+- [2026-12-24] [05-reflection] Docs written: README, `docs/architecture.md`, `docs/operations.md`, `docs/performance.md`, `docs/agentic-workflow.md`, `docs/research.md`, `docs/datasets.md`, `docs/goal.md`. Remaining: finish backfill, re-test final data, push repo + GitHub secret, read-only Neon role, Worker tests.

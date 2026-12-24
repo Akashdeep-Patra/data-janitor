@@ -1,0 +1,31 @@
+---
+description: icm-agent-memory plain-file memory, built-in graph, and cleanup rules
+alwaysApply: true
+---
+
+# icm-agent-memory
+
+This project keeps agent memory in plain files. Follow `ICM_RULES.md`. It is the single source of truth.
+
+## Commands
+
+Use the `icm` Go binary.
+
+- Start of session: `icm session`
+- Run the ICM workflow: `icm guide`
+- After each ICM stage: `icm remember "lesson text" <stage>`
+- Read saved lessons: `icm recall`
+- After a task: `icm clean`
+- Build the local graph: `icm graph update .`
+- Search the graph: `icm graph query "question"`
+- Open the visualization: `graphify-out/graph.html`
+- Inspect a symbol: `icm graph explain <symbol>`
+- Find dependents: `icm graph affected <symbol>`
+
+## Guardrails
+
+- Never delete `icm/`, `graphify-out/memory/LESSONS.md`, `graphify-out/graph.json`, or any tracked file.
+- Cleanup removes only paths selected by `cleanup.patterns` in `icm/auto.json` (defaults: `__pycache__`, `*.pyc`, `*.pyo`, `*.bak`, `.DS_Store`), plus empty directories when `remove_empty_dirs` is true. Both `icm clean` and `icm auto run` use this same config. `cleanup.enabled: false` skips cleanup in `icm clean`, the guide, and automatic runs. Cleanup never touches `.git` or protected memory, audit, and lock paths. It skips tracked files when `git ls-files` works; a failure inside a git repository is reported and exits `1`.
+- Do not edit shell profiles or global config.
+- No network, database, MCP server, or API keys are needed.
+- The graph engine is built into the binary and runs locally.
