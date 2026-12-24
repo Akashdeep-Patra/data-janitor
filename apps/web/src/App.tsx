@@ -187,7 +187,7 @@ export default function App() {
           <p className="label" style={{ marginTop: 12 }}>
             Last pipeline run
           </p>
-          <p className="stamp-value">{headerRun ? fmtDateTime(headerRun.finishedAt) : "—"}</p>
+          <p className="stamp-value">{headerRun ? fmtDateTime(headerRun.finishedAt ?? headerRun.startedAt) : "—"}</p>
           <p className="hint">
             {view === "system" ? "Live from Neon · Worker API" : (dashboard.sourceNote ?? "Source: manifest")}
           </p>
