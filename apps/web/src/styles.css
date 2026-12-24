@@ -54,6 +54,18 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+.masthead-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.brand-mark {
+  flex: 0 0 auto;
+  border-radius: 50%;
+  box-shadow: 0 6px 16px rgba(10, 79, 74, 0.22);
+}
+
 .eyebrow,
 .label {
   margin: 0;

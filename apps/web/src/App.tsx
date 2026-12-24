@@ -79,7 +79,8 @@ export default function App() {
     const list = datasets.data;
     if (!list || list.length === 0) return;
     if (selected && list.some((item) => item.id === selected)) return;
-    const preferred = list.find((item) => item.id === DEFAULT_DATASET);
+    const preferred =
+      list.find((item) => item.isDefault) ?? list.find((item) => item.id === DEFAULT_DATASET);
     setSelected((preferred ?? list[0]).id);
   }, [datasets.data, selected]);
 
@@ -119,6 +120,7 @@ export default function App() {
   const dimensions = overview.data?.dimensions ?? {};
   const repairs = latest ? repairSummary(latest) : null;
   const sys = system.data;
+  const headerRun = view === "system" ? (sys?.recentRuns[0] ?? null) : latest;
 
   function openDataset(id: string) {
     setSelected(id);
@@ -128,7 +130,9 @@ export default function App() {
   return (
     <div className="page">
       <header className="masthead">
-        <div>
+        <div className="masthead-main">
+          <img className="brand-mark" src="/logo.svg" alt="Data Janitor logo" width={48} height={48} />
+          <div>
           {view === "overview" ? (
             <>
               <p className="eyebrow">Data Janitor / Dataset-aware proof</p>
@@ -148,6 +152,7 @@ export default function App() {
               </p>
             </>
           )}
+          </div>
         </div>
         <div className="stamp">
           {view === "overview" ? (
@@ -180,8 +185,10 @@ export default function App() {
           <p className="label" style={{ marginTop: 12 }}>
             Last pipeline run
           </p>
-          <p className="stamp-value">{latest ? fmtDateTime(latest.finishedAt) : "—"}</p>
-          <p className="hint">{dashboard.sourceNote ?? "Source: manifest"}</p>
+          <p className="stamp-value">{headerRun ? fmtDateTime(headerRun.finishedAt) : "—"}</p>
+          <p className="hint">
+            {view === "system" ? "Live from Neon · Worker API" : (dashboard.sourceNote ?? "Source: manifest")}
+          </p>
         </div>
       </header>
 

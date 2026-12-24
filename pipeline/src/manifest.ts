@@ -48,6 +48,7 @@ export interface DashboardDef {
 }
 
 export interface DatasetManifest {
+  schemaVersion?: number;
   id: string;
   title: string;
   description: string;
@@ -68,6 +69,7 @@ function fail(message: string): never {
 export function validateManifest(input: unknown): DatasetManifest {
   const m = input as DatasetManifest;
   if (!m || typeof m !== "object") fail("not an object");
+  if (m.schemaVersion !== undefined && m.schemaVersion !== 1) fail("schemaVersion must be 1");
   if (!DATASET_ID.test(String(m.id ?? ""))) fail("id must match [a-z0-9-]+");
   for (const key of ["title", "description", "sourceUrl", "timezone"] as const) {
     if (typeof m[key] !== "string" || m[key].trim() === "") fail(`${key} is required`);

@@ -6,6 +6,7 @@
   "scripts": {
     "cli": "tsx src/cli.ts",
     "migrate": "tsx src/migrate.ts",
+    "validate": "tsx src/validate.ts",
     "dryrun": "tsx src/cli.ts --file ../data/samples/nyc311-sample.json --dry-run",
     "test": "tsx --test src/transform.test.ts",
     "typecheck": "tsc --noEmit"

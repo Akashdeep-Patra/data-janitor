@@ -1,149 +1,292 @@
-# Data Janitor
+<div align="center">
 
-Data Janitor turns a large, messy public dataset into clean, typed data and a small public dashboard.
+<img src="docs/brand/banner.svg" width="100%" alt="Data Janitor — turn any messy dataset into clean data and a trustworthy dashboard" />
 
-It is **dataset-agnostic**: a JSON manifest in `datasets/` declares the source, field rules, dimensions, and
-dashboard text. One pipeline, schema, API, and dashboard then serve any flat record dataset that fits the
-manifest. Supported sources are Socrata APIs, CSV, and JSON/NDJSON (local path or HTTP URL).
-The datasets are **NYC 311 Service Requests** (about 23.6 million rows), a CSV events dataset
-(`example-events`), and a no-date inventory snapshot (`example-inventory`). No dataset is hardcoded in the
-pipeline, API, or dashboard.
-Everything runs on free plans. No credit card is needed.
+**Turn any messy dataset into clean data and a trustworthy dashboard.**
 
-| Item | Link |
+A manifest-driven data pipeline, a small Neon Postgres store, an edge API, and a live dashboard.
+No dataset is hardcoded. Describe a source in JSON and the same system cleans it, stores it, and serves it.
+
+<br/>
+
+<a href="https://data-janitor-6bu.pages.dev"><img alt="Live dashboard" src="https://img.shields.io/badge/DASHBOARD-LIVE-0f6f68?style=for-the-badge&labelColor=0a4f4a" /></a>
+<a href="https://janitor-api.adeep8961.workers.dev/api/health"><img alt="API health" src="https://img.shields.io/badge/API-HEALTH-0f6f68?style=for-the-badge&labelColor=0a4f4a" /></a>
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/LICENSE-MIT-c96a2b?style=for-the-badge&labelColor=5a2d10" /></a>
+<a href="https://github.com/Akashdeep-Patra/data-janitor/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Akashdeep-Patra/data-janitor/ci.yml?branch=main&style=for-the-badge&label=CHECKS" /></a>
+
+<br/>
+
+<img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white" />
+<img alt="DuckDB" src="https://img.shields.io/badge/DuckDB-cleaning-fff000?style=flat-square&logo=duckdb&logoColor=black" />
+<img alt="Neon Postgres" src="https://img.shields.io/badge/Neon-Postgres-00e599?style=flat-square&logo=postgresql&logoColor=black" />
+<img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Worker%20%2B%20Pages-f38020?style=flat-square&logo=cloudflare&logoColor=white" />
+
+</div>
+
+<img src="docs/screenshots/dashboard-overview.png" alt="Data Janitor dashboard: dataset overview with totals, daily chart, bar chart, ranking, and run quality" width="100%" />
+
+---
+
+## What is Data Janitor?
+
+Public datasets are big, inconsistent, and hard to trust. Data Janitor takes one flat record dataset and gives you:
+
+- **Clean rows.** A pipeline validates types, removes duplicates, repairs risky fields, and rejects bad rows with reasons.
+- **A small, fast store.** Full-history counts stay in aggregate tables. Only the recent 90 days of detail rows are kept.
+- **A live API and dashboard.** One Cloudflare Worker reads Neon. One React dashboard shows the data and the system itself.
+- **Any dataset.** Add a JSON manifest. The pipeline, schema, API, and dashboard all read it. No dataset names live in code.
+
+The live demo uses **NYC 311 Service Requests** (about 23.6 million rows), plus two tiny example datasets to show
+CSV and no-date sources. Swap in your own dataset by adding one manifest file.
+
+| Use it now | Link |
 | --- | --- |
-| Live dashboard | https://data-janitor-6bu.pages.dev |
-| API | https://janitor-api.adeep8961.workers.dev/api/health |
-| Architecture | [docs/architecture.md](docs/architecture.md) |
-| Production runbook | [docs/operations.md](docs/operations.md) |
-| Performance and load tests | [docs/performance.md](docs/performance.md) |
-| Agent workflow | [docs/agentic-workflow.md](docs/agentic-workflow.md) |
-| Research and stack decision | [docs/research.md](docs/research.md) |
-| Dataset plan and rules | [docs/datasets.md](docs/datasets.md) |
-| Goal card | [docs/goal.md](docs/goal.md) |
-| Pending work | [TODO.md](TODO.md) |
+| Live dashboard | [data-janitor-6bu.pages.dev](https://data-janitor-6bu.pages.dev) |
+| API health | [janitor-api.adeep8961.workers.dev/api/health](https://janitor-api.adeep8961.workers.dev/api/health) |
+| System introspection | [janitor-api.adeep8961.workers.dev/api/system](https://janitor-api.adeep8961.workers.dev/api/system) |
+| Source code | [github.com/Akashdeep-Patra/data-janitor](https://github.com/Akashdeep-Patra/data-janitor) |
 
-## What it does
+---
 
-- Fetches NYC 311 rows from the public Socrata API in pages of 50,000 rows.
-- Cleans each page with SQL in DuckDB: required fields, dates, placeholders, casing, ZIP codes, coordinates, and duplicates.
-- Rejects bad rows into a quarantine table with reasons. Repairs risky fields to `NULL` and keeps the row.
-- Loads clean rows into Postgres in one transaction per page:
-  - full-history aggregates in `gold.*`,
-  - the latest 90 days of detail rows in `silver.service_requests`,
-  - dimensions, rejects, and run logs in `silver.*` and `meta.*`.
-- Reads the dataset manifest (`datasets/<id>.json`) for source, fields, cleaning rules, dimensions, and dashboard labels.
-- Exposes read-only JSON endpoints from a Cloudflare Worker, with `?dataset=<id>` on data routes. `/api/system` returns live system state, manifests, capabilities, quality, and runs.
-- Shows one dashboard with two views: a dataset overview (totals, daily chart, bar chart, ranking, run quality) and a **System map** (architecture flow, dataset catalog with backfill progress, field schemas, cleaning capabilities, reject reasons, and runs across datasets).
-- Runs a full backfill that can stop and resume. It runs a daily incremental update around a saved watermark.
-- Keeps agent memory in the repo with ICM (`icm/`, lessons, graph).
+## Try it in 30 seconds
 
-## What it showcases
+Open the **[live dashboard](https://data-janitor-6bu.pages.dev)**. No account. No install. It is public and read-only.
 
-1. **A real pipeline, not a notebook.** Extract, clean, validate, load, log, resume.
-2. **Data quality you can see.** Rejects have reasons. Repairs are counted. Each run is logged.
-3. **A large real dataset on free tiers.** 23.6M rows go through DuckDB. Neon holds only what the dashboard needs.
-4. **Modern edge serving.** Worker + Hyperdrive pooling + Neon, with a strict CORS allowlist.
-5. **Production habits.** Versioned SQL migrations, environment separation, per-page transactions, checkpoints, load tests.
-6. **Agent-ready engineering.** Plain-file memory, clear runbook, repeatable checks, and Neon skills/MCP setup notes.
+1. Use the dataset picker to switch between **NYC 311**, **Community events**, and **Inventory snapshot**.
+2. Look at the **Dataset overview**: clean rows, rejects, daily chart, bar chart, top ranking, and run quality.
+3. Open **System map**: see the architecture flow, every dataset card, backfill progress, field schemas, cleaning
+   rules, reject reasons, capabilities, and runs across all datasets.
 
-## System at a glance
+<img src="docs/screenshots/system-map.png" alt="System map: architecture flow, live dataset cards, schemas, capabilities, and recent runs" width="100%" />
 
-```mermaid
-flowchart LR
-  S["NYC Open Data<br/>311 API"] -->|"pages of 50,000 rows"| P["Pipeline CLI<br/>TypeScript"]
-  P --> D["DuckDB SQL<br/>clean, validate, dedupe"]
-  D -->|"accepted rows"| L["Page loader<br/>one transaction"]
-  D -->|"rejected rows + reasons"| R["silver.rejected_rows"]
-  L --> DB[("Neon Postgres<br/>silver + gold + meta")]
-  W["Cloudflare Worker<br/>Hono + pg"] -->|"SQL via Hyperdrive"| DB
-  WEB["Cloudflare Pages<br/>React dashboard"] -->|"GET /api/*"| W
-  GH["GitHub Actions<br/>daily cron"] -.->|"incremental run"| P
+---
+
+## Look what it can do
+
+| | | | |
+| :--- | :--- | :--- | :--- |
+| **One manifest per dataset.** Source, fields, rules, dimensions, and dashboard text in JSON. | **Socrata, CSV, JSON and NDJSON.** Local file or HTTP URL. Snapshots with no date column work. | **Visible data quality.** Rejects have reasons. Repairs are counted. Every run is logged. | **Resumable backfill.** Save a cursor after each page. Stop and continue without losing a row. |
+| **Any dataset.** Switch datasets from one picker. Labels and charts change to match. | **System map.** The dashboard shows the live system: totals, progress, schemas, rules, and runs. | **Edge API.** Cloudflare Worker + Hyperdrive + Neon, with a strict CORS allowlist. | **Free-tier friendly.** 23.6M rows go through DuckDB. Neon stores only what the dashboard needs. |
+
+**Cleaning rules you can declare**
+
+- Required fields, type checks, and date parsing
+- Placeholder and empty-value repair
+- Case folding, regex patterns, and value maps
+- ZIP and coordinate checks, numeric bounds
+- Duplicate detection on a key field (keeps the latest row)
+- Multi-dimension counts from a single field
+
+**Sources you can declare**
+
+- `socrata` — paginated SODA API with backfill and incremental cursors
+- `csv` — local path or HTTP URL
+- `json` / `ndjson` — local path or HTTP URL
+
+---
+
+## Bring your own dataset
+
+Add `datasets/my-data.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "my-data",
+  "title": "My public dataset",
+  "source": { "type": "csv", "path": "data/samples/events.csv" },
+  "fields": [
+    { "name": "id", "source": "event_id", "type": "string", "required": true, "key": true },
+    { "name": "category", "source": "category", "type": "string" },
+    { "name": "venue", "source": "venue", "type": "string" },
+    { "name": "attendees", "source": "attendees", "type": "integer", "min": 0 },
+    { "name": "date", "source": "date", "type": "date" }
+  ],
+  "dimensions": [
+    { "id": "category", "label": "Category", "source": "category" },
+    { "id": "venue", "label": "Venue", "source": "venue" }
+  ],
+  "dashboard": {
+    "headline": "My dataset, cleaned.",
+    "description": "A short line about what this data shows.",
+    "sourceNote": "Source: local CSV sample",
+    "totalsLabel": "Events"
+  }
+}
 ```
 
-For the full diagram, data flow, sequence diagram, and table definitions, read [docs/architecture.md](docs/architecture.md).
-
-## Repository map
-
-```text
-README.md                 project entry point
-docs/                     design, operations, performance, research, dataset, goal
-datasets/                 dataset manifests: nyc311, example-events, example-inventory
-pipeline/                 extract -> DuckDB clean -> Neon load CLI, tests, migrator
-  src/extract.ts          Socrata page fetch, backfill/incremental cursors
-  src/transform.ts        DuckDB cleaning rules and quarantine output
-  src/load.ts             per-page Postgres transaction, upserts, gold updates
-  src/cli.ts              backfill, incremental, file, dry-run modes
-  src/migrate.ts          SQL migration runner
-  src/transform.test.ts   cleaning tests on the sample and edge cases
-apps/worker/              Cloudflare Worker JSON API (Hono, pg, Hyperdrive)
-apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts)
-db/migrations/            versioned SQL schema
-scripts/load-test.mjs     small read-load test for the API
-data/samples/             40 real NYC 311 rows, CSV events, CSV inventory
-.github/workflows/        daily pipeline workflow
-icm/, graphify-out/       ICM agent memory, lessons, code graph
-```
-
-## Quickstart (local, no cloud account)
-
-Requires Node 24 and pnpm 10. On this machine the `pnpm` shim is broken; use `npx --yes pnpm@10` in its place.
+Then validate and load:
 
 ```bash
+npx --yes pnpm@10 validate
+npx --yes pnpm@10 pipeline -- --dataset my-data --file data/samples/events.csv --dry-run
+npx --yes pnpm@10 pipeline -- --dataset my-data --backfill
+```
+
+The dataset appears in the picker and the System map. No code changes are needed.
+
+---
+
+## Run it locally
+
+You need Node 24, pnpm 10, and (for loading data) a Postgres database such as [Neon](https://neon.tech).
+
+```bash
+git clone https://github.com/Akashdeep-Patra/data-janitor.git
+cd data-janitor
 npx --yes pnpm@10 install
+
+# Checks (no database needed)
+npx --yes pnpm@10 validate
 npx --yes pnpm@10 typecheck
 npx --yes pnpm@10 test
+npx --yes pnpm@10 build
+
+# Dry-run on sample files (no database needed)
 npx --yes pnpm@10 pipeline -- --dataset nyc311 --file data/samples/nyc311-sample.json --dry-run
 npx --yes pnpm@10 pipeline -- --dataset example-events --file data/samples/events.csv --dry-run
 npx --yes pnpm@10 pipeline -- --dataset example-inventory --file data/samples/inventory.csv --dry-run
-npx --yes pnpm@10 --filter @janitor/web build
-node scripts/load-test.mjs                            # optional: load test the live API
 ```
 
-## Quickstart (with Neon)
+Load into Postgres and run the apps:
 
 ```bash
-cp .env.example .env        # set DATABASE_URL (pooled Neon string)
-npx --yes pnpm@10 migrate
-npx --yes pnpm@10 pipeline -- --dataset nyc311 --backfill       # full history, resumable
-npx --yes pnpm@10 pipeline -- --dataset nyc311 --incremental    # after backfill: daily update
-npx --yes pnpm@10 pipeline -- --dataset example-events --backfill   # CSV source from manifest path/url
-npx --yes pnpm@10 pipeline -- --dataset example-inventory --file data/samples/inventory.csv
-npx --yes pnpm@10 pipeline -- --file data/samples/nyc311-sample.json --dry-run
-```
+cp .env.example .env                         # set DATABASE_URL
+npx --yes pnpm@10 migrate                    # create silver, gold, and meta tables
+npx --yes pnpm@10 pipeline -- --dataset example-events --backfill
 
-Local app servers:
-
-```bash
 cp apps/worker/.dev.vars.example apps/worker/.dev.vars   # set DATABASE_URL
-npx --yes pnpm@10 dev:worker   # http://127.0.0.1:8787
-npx --yes pnpm@10 dev:web      # http://127.0.0.1:5173
+npx --yes pnpm@10 dev:worker                 # http://127.0.0.1:8787
+npx --yes pnpm@10 dev:web                    # http://127.0.0.1:5173
 ```
 
-Production deployment steps are in [docs/operations.md](docs/operations.md).
+Load the live NYC dataset (takes about 2 hours; safe to stop and resume):
 
-## Contributing and branch guardrails
+```bash
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --backfill
+npx --yes pnpm@10 pipeline -- --dataset nyc311 --incremental   # daily update after backfill
+```
 
-`main` is protected by a GitHub ruleset named `main-pr-only`:
+---
 
-- No direct pushes, force pushes, or branch deletion on `main`.
-- Every change goes through a pull request.
-- A pull request needs a green `checks` run from `.github/workflows/ci.yml`. No approval is required.
-- Only squash merges are allowed, with linear history.
-- `auto-merge.yml` turns on squash auto-merge when a PR opens or updates, so the PR merges when checks pass.
-- Repo settings allow only squash merges, auto-merge, and branch deletion after merge.
+## Put it on your own free cloud account
 
-A solo maintainer can open, update, and merge PRs without a review. See `.github/PULL_REQUEST_TEMPLATE.md`
-for the check list.
+You need a Neon project, a Cloudflare account, and a Hyperdrive config.
 
-## Current status
+```bash
+# 1. Create the database schema
+npx --yes pnpm@10 migrate
 
-- Neon project, Hyperdrive config, Worker, and Pages dashboard are live and verified.
-- Full backfill is running in the background and saves its cursor after every 50,000-row page.
-- Fixture and edge-case cleaning tests pass. Small live loads, idempotent reloads, and API read-load tests pass.
-- The GitHub Actions workflow is in the repo but not active until the repo is pushed and the `DATABASE_URL` secret is added.
-- No auth. The dashboard is public and read-only. No address, city, or narrative fields are stored.
+# 2. Create a Hyperdrive config that points at Neon, then set its id in apps/worker/wrangler.toml
+npx --yes wrangler hyperdrive create janitor-db --connection-string="postgres://..."
 
-## Data source
+# 3. Deploy the API
+cd apps/worker && npx --yes wrangler deploy
 
-NYC Open Data, 311 Service Requests from 2020 to Present (dataset `erm2-nwe9`), public data under the NYC Open Data Terms of Use. The repo also contains agent memory files from ICM (`icm-agent-memory`).
+# 4. Build and deploy the dashboard
+cd ../web && VITE_API_URL="https://<your-worker>.workers.dev/api" VITE_DATASET=nyc311 \
+  npx --yes pnpm@10 --filter @janitor/web build
+npx --yes wrangler pages deploy dist --project-name <your-pages-project> --branch main
+```
+
+Set `ALLOWED_ORIGIN` in `apps/worker/wrangler.toml` to your Pages URL. Full steps, secrets, and rollback are in
+[docs/operations.md](docs/operations.md). Use a read-only Neon role for the Worker connection.
+
+---
+
+## Good to know
+
+- **Read-only public demo.** No login and no writes. Only public open data is stored. Address, city, precinct,
+  and narrative fields are dropped.
+- **NYC 311 backfill is live.** The dashboard shows the live row count and progress bar. The API serves clean rows
+  as they load.
+- **Small examples are fixtures.** `example-events` and `example-inventory` prove other dataset shapes work.
+- **Open source.** MIT license. Fork it, add a manifest, ship it.
+
+---
+
+## Under the hood
+
+<details>
+<summary><b>Tech stack, architecture, and project layout</b> (click to open)</summary>
+
+<br/>
+
+**Stack:** TypeScript · Node · DuckDB · Neon Postgres · Cloudflare Workers + Hyperdrive · React 19 · Vite · TanStack Query · Recharts
+
+**How a request flows**
+
+```text
+Browser
+  → Cloudflare Pages (static React dashboard)
+  → GET /api/... on Cloudflare Worker (Hono + pg)
+  → Hyperdrive (connection pool)
+  → Neon Postgres (silver, gold, meta schemas)
+```
+
+**How a row flows**
+
+```text
+Manifest (datasets/<id>.json)
+  → Pipeline CLI fetches pages or files
+  → DuckDB cleans, validates, repairs, rejects, dedupes
+  → One Postgres transaction per page writes silver.records, silver.rejects,
+    gold aggregates, meta.pipeline_runs, and meta.ingest_state
+  → Worker reads tables and returns JSON
+  → Dashboard renders dataset overview + System map
+```
+
+**Project layout**
+
+```text
+datasets/                 manifest per dataset (nyc311, example-events, example-inventory)
+pipeline/                 extract → DuckDB clean → Neon load CLI
+  src/manifest.ts         manifest loader and validation
+  src/validate.ts         `datasets validate` command
+  src/extract.ts          Socrata, CSV, JSON/NDJSON fetch and cursors
+  src/transform.ts        DuckDB rules and quarantine output
+  src/load.ts             per-page transaction, upserts, gold updates
+  src/cli.ts              backfill, incremental, file, dry-run modes
+  src/migrate.ts          SQL migration runner
+apps/worker/              Cloudflare Worker API (Hono, pg, Hyperdrive)
+apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts)
+db/migrations/            versioned SQL schema
+scripts/load-test.mjs     small read-load test for the API
+data/samples/             sample rows for offline tests
+docs/                     architecture, operations, performance, research, datasets, goal
+```
+
+**API routes**
+
+| Route | What it returns |
+| --- | --- |
+| `GET /api/health` | Database status, latest run time, recent failures, running jobs, stale flag |
+| `GET /api/datasets` | Registered datasets, with the default dataset marked |
+| `GET /api/overview?dataset=<id>` | Totals, dataset manifest, dimensions, latest run |
+| `GET /api/daily?dataset=<id>&days=<n>` | Recent daily counts |
+| `GET /api/dimension?dataset=<id>&name=<dim>&limit=<n>` | Top values for one dimension |
+| `GET /api/runs?dataset=<id>&limit=<n>` | Recent pipeline runs |
+| `GET /api/system` | Live system totals, capabilities, dataset catalog, progress, schemas, rejects, runs |
+
+</details>
+
+---
+
+## Docs and contributing
+
+- [docs/architecture.md](docs/architecture.md) — data flow, schema, and design
+- [docs/operations.md](docs/operations.md) — deploy, secrets, alerts, rollback, retention
+- [docs/performance.md](docs/performance.md) — load tests and measured latency
+- [docs/datasets.md](docs/datasets.md) — dataset plan and rules
+- [docs/research.md](docs/research.md) — stack choices
+- [CONTRIBUTING.md](CONTRIBUTING.md) — PR flow, checks, and manifest guide
+- [SECURITY.md](SECURITY.md) — reporting and hardening notes
+- [TODO.md](TODO.md) — open work
+
+`main` is protected. Every change goes through a pull request with a green `checks` run and squash auto-merge.
+No approval is required.
+
+## Data source and license
+
+NYC Open Data, 311 Service Requests from 2020 to Present (dataset `erm2-nwe9`), public data under the NYC Open Data
+Terms of Use. Code is under the [MIT license](LICENSE).

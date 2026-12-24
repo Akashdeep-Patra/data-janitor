@@ -20,6 +20,7 @@ export interface DatasetItem {
   description: string | null;
   sourceUrl: string | null;
   updatedAt: string;
+  isDefault?: boolean;
 }
 
 export interface DashboardConfig {

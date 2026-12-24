@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "id": "example-inventory",
   "title": "Example library inventory",
   "description": "Small CSV snapshot with no date column, booleans, regex validation and value mapping.",
