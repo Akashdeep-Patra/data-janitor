@@ -26,6 +26,7 @@
     { "source": "longitude", "target": "longitude", "type": "number", "min": -74.3, "max": -73.6 }
   ],
   "dimensions": ["agency", "problem", "borough"],
+  "expectedRecords": 23585326,
   "dashboard": {
     "headline": "NYC 311 service requests, cleaned.",
     "lede": "One messy public export, a config of explicit rules, and a small warehouse the dashboard can trust.",

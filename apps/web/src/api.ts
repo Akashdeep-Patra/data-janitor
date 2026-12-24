@@ -11,6 +11,7 @@ export interface LatestRun {
   rowsRejected: number;
   duplicatesRemoved: number;
   notes: string | null;
+  details?: Record<string, unknown> | null;
 }
 
 export interface DatasetItem {
@@ -58,6 +59,46 @@ export interface DimensionPoint {
   requests: number;
 }
 
+export interface SystemDataset {
+  id: string;
+  title: string;
+  description: string;
+  sourceUrl: string;
+  sourceType: string;
+  timezone: string;
+  updatedAt: string;
+  dimensions: { name: string; values: number }[];
+  fields: { target: string; source: string; type: string; rules: string[] }[];
+  expectedRecords: number | null;
+  progressPct: number | null;
+  recordCount: number;
+  recentRows: number;
+  rejects: number;
+  rejectReasons: { reason: string; count: number }[];
+  runs: number;
+  state: {
+    backfillDone: boolean;
+    cursor: string | null;
+    watermark: string | null;
+    updatedAt: string;
+  } | null;
+  latestRun: LatestRun | null;
+}
+
+export interface SystemInfo {
+  generatedAt: string;
+  totals: { datasets: number; records: number; rejects: number; runs: number };
+  capabilities: {
+    sources: { id: string; label: string; detail: string }[];
+    fieldTypes: string[];
+    rules: string[];
+    flow: string[];
+    storage: string;
+  };
+  datasets: SystemDataset[];
+  recentRuns: LatestRun[];
+}
+
 const API_BASE = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
 
 async function getJson<T>(path: string): Promise<T> {
@@ -84,6 +125,7 @@ function withDataset(dataset: string, params: Record<string, string | number> = 
 export type RunItem = LatestRun;
 
 export const fetchDatasets = () => getJson<DatasetItem[]>("/datasets");
+export const fetchSystem = () => getJson<SystemInfo>("/system");
 export const fetchOverview = (dataset: string) =>
   getJson<Overview>(`/overview?${withDataset(dataset)}`);
 export const fetchRuns = (dataset: string, limit: number) =>
