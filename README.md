@@ -111,6 +111,20 @@ npx --yes pnpm@10 dev:web      # http://127.0.0.1:5173
 
 Production deployment steps are in [docs/operations.md](docs/operations.md).
 
+## Contributing and branch guardrails
+
+`main` is protected by a GitHub ruleset named `main-pr-only`:
+
+- No direct pushes, force pushes, or branch deletion on `main`.
+- Every change goes through a pull request.
+- A pull request needs one approving review and a green `checks` run from `.github/workflows/ci.yml`.
+- Only squash merges are allowed, with linear history.
+- `auto-merge.yml` turns on squash auto-merge after an approving review, so the PR merges when checks pass.
+- Repo settings allow only squash merges, auto-merge, and branch deletion after merge.
+
+For a solo maintainer, GitHub does not let the author approve their own PR. Add a collaborator or a second
+account as reviewer. See `.github/PULL_REQUEST_TEMPLATE.md` for the check list.
+
 ## Current status
 
 - Neon project, Hyperdrive config, Worker, and Pages dashboard are live and verified.
