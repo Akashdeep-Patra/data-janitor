@@ -4,7 +4,7 @@ Updated 2026-12-24. Check items off as they are verified, not when they are star
 
 ## 1. Merge and roll out the data-agnostic PR
 
-- [ ] Get one approval on PR "Make the pipeline, storage, API and dashboard dataset-agnostic" (branch `feat/data-agnostic`). Auto-merge squash-merges it after `checks` passes.
+- [x] Merge PR "Make the pipeline, storage, API and dashboard dataset-agnostic" through the PR flow (no approval needed).
 - [ ] After merge, run `pnpm migrate` on Neon (migration `0002_generic_datasets.sql`; already applied on the current live database during testing).
 - [ ] Deploy the new Worker and Pages dashboard (`VITE_API_URL` set, `DEFAULT_DATASET=nyc311`).
 - [ ] Reload `nyc311` into the generic tables from the saved backfill cursor. Stop the old-code backfill first so both versions do not share `meta.ingest_state`.
@@ -36,7 +36,6 @@ Updated 2026-12-24. Check items off as they are verified, not when they are star
 - [ ] Create a read-only Neon role for the Worker and point Hyperdrive at it.
 - [ ] Add alerting for `/api/health` failures and failed rows in `meta.pipeline_runs`.
 - [ ] Add a lightweight data freshness check (latest run age and backfill state) to `/api/health` or a separate endpoint.
-- [ ] Set up a second reviewer account or collaborator so PRs can meet the 1-approval rule.
 - [ ] Add a custom domain and tighten `ALLOWED_ORIGIN`.
 - [ ] Decide a retention policy for `silver.rejects` and `data/raw`.
 - [ ] Add Worker `Cache-Control` or CDN caching strategy if traffic grows (currently every request reaches Neon).

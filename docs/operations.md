@@ -187,9 +187,9 @@ After the first Pages deploy, set the Worker `ALLOWED_ORIGIN` to that origin and
 ## 7. Scheduled runs with GitHub Actions
 
 Branch guardrails (ruleset `main-pr-only`) block direct pushes to `main`. All changes go through a PR with
-one approval and a green `checks` run, then merge by squash. `.github/workflows/ci.yml` runs typecheck,
-tests, and the web build on every PR and push to `main`. `.github/workflows/auto-merge.yml` enables squash
-auto-merge after an approving review.
+a green `checks` run, then merge by squash. No approval is required. `.github/workflows/ci.yml` runs
+typecheck, tests, and the web build on every PR and push to `main`. `.github/workflows/auto-merge.yml`
+enables squash auto-merge when a PR opens or updates.
 
 Workflow: `.github/workflows/pipeline.yml`.
 

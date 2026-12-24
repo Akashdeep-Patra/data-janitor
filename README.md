@@ -123,13 +123,13 @@ Production deployment steps are in [docs/operations.md](docs/operations.md).
 
 - No direct pushes, force pushes, or branch deletion on `main`.
 - Every change goes through a pull request.
-- A pull request needs one approving review and a green `checks` run from `.github/workflows/ci.yml`.
+- A pull request needs a green `checks` run from `.github/workflows/ci.yml`. No approval is required.
 - Only squash merges are allowed, with linear history.
-- `auto-merge.yml` turns on squash auto-merge after an approving review, so the PR merges when checks pass.
+- `auto-merge.yml` turns on squash auto-merge when a PR opens or updates, so the PR merges when checks pass.
 - Repo settings allow only squash merges, auto-merge, and branch deletion after merge.
 
-For a solo maintainer, GitHub does not let the author approve their own PR. Add a collaborator or a second
-account as reviewer. See `.github/PULL_REQUEST_TEMPLATE.md` for the check list.
+A solo maintainer can open, update, and merge PRs without a review. See `.github/PULL_REQUEST_TEMPLATE.md`
+for the check list.
 
 ## Current status
 
