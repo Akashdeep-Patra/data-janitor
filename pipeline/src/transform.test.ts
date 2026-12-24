@@ -150,6 +150,26 @@ test("a different dataset shape (CSV events) runs through the same engine", asyn
   assert.equal(first.day, "2026-12-20");
 });
 
+test("snapshot dataset with no date, booleans, regex and valueMap loads", async () => {
+  const inventory = await loadManifest("example-inventory");
+  const csvPath = path.join(repoRoot, "data", "samples", "inventory.csv");
+  const result = await engine.cleanFile(inventory, csvPath, { batchId: "inventory", outDir: workDir, format: "csv" });
+  assert.equal(result.rowsExtracted, 5);
+  assert.equal(result.rowsAccepted, 4);
+  assert.equal(result.rowsRejected, 1);
+  assert.equal(result.repairs.copies, 1);
+  assert.equal(result.repairs.status, 1);
+  assert.deepEqual(result.rejectionReasons, { invalid_sku: 1 });
+  const accepted = result.acceptedSample as Record<string, unknown>[];
+  const first = accepted.find((row) => row.record_key === "AB-001");
+  assert.ok(first);
+  assert.equal(first.genre, "science fiction");
+  assert.equal(first.in_stock, true);
+  assert.equal(first.status, "active");
+  assert.match(String(first.day), /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(first.occurred_at);
+});
+
 test("manifest validation rejects unsafe or incomplete configs", () => {
   assert.throws(() => validateManifest({ id: "Bad ID" }), /Invalid dataset manifest/);
   const broken = structuredClone(nyc);

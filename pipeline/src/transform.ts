@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import {
   DuckDBInstance,
   type DuckDBConnection,
@@ -28,7 +28,7 @@ function q(id: string): string {
 
 function hasConstraint(f: FieldDef): boolean {
   return Boolean(
-    f.format || (f.allowed && f.allowed.length > 0) || f.min !== undefined ||
+    f.format || f.pattern || (f.allowed && f.allowed.length > 0) || f.min !== undefined ||
       f.max !== undefined || f.notBefore,
   );
 }
@@ -38,6 +38,7 @@ function baseExpr(f: FieldDef, tz: string): string {
   if (f.type === "text") {
     const norm = `norm_text(${raw})`;
     if (f.case === "upper") return `upper(${norm})`;
+    if (f.case === "lower") return `lower(${norm})`;
     if (f.case === "title") {
       return `nullif(array_to_string(list_transform(string_split(lower(coalesce(${norm}, '')), ' '), lambda w: upper(substr(w, 1, 1)) || substr(w, 2)), ' '), '')`;
     }
@@ -45,6 +46,7 @@ function baseExpr(f: FieldDef, tz: string): string {
   }
   if (f.type === "integer") return `try_cast(trim(coalesce(${raw}, '')) AS BIGINT)`;
   if (f.type === "number") return `try_cast(norm_text(${raw}) AS DOUBLE)`;
+  if (f.type === "boolean") return `try_cast(trim(coalesce(${raw}, '')) AS BOOLEAN)`;
   return `timezone(${lit(tz)}, try_cast(trim(coalesce(${raw}, '')) AS TIMESTAMP))`;
 }
 
@@ -54,16 +56,26 @@ function finalExpr(f: FieldDef): string {
     const raw = `coalesce(raw_${f.target}, '')`;
     return `CASE WHEN regexp_matches(${raw}, '^[0-9]{5}(-[0-9]{4})?$') THEN substr(${raw}, 1, 5) WHEN regexp_matches(${raw}, '^[0-9]{9}$') THEN substr(${raw}, 1, 5) END`;
   }
+  let value = base;
+  if (f.type === "text" && f.valueMap) {
+    const arms = Object.entries(f.valueMap)
+      .map(([from, to]) => `WHEN ${lit(from)} THEN ${lit(to)}`)
+      .join(" ");
+    if (arms) value = `CASE ${base} ${arms} ELSE ${base} END`;
+  }
   if (f.type === "text" && f.allowed && f.allowed.length > 0) {
-    return `CASE WHEN ${base} IN (${f.allowed.map(lit).join(", ")}) THEN ${base} END`;
+    value = `CASE WHEN ${value} IN (${f.allowed.map(lit).join(", ")}) THEN ${value} END`;
+  }
+  if (f.type === "text" && f.pattern) {
+    value = `CASE WHEN regexp_matches(coalesce(${value}, ''), ${lit(f.pattern)}) THEN ${value} END`;
   }
   if ((f.type === "number" || f.type === "integer") && (f.min !== undefined || f.max !== undefined)) {
-    return `CASE WHEN ${base} BETWEEN ${f.min ?? "-1e308"} AND ${f.max ?? "1e308"} THEN ${base} END`;
+    value = `CASE WHEN ${base} BETWEEN ${f.min ?? "-1e308"} AND ${f.max ?? "1e308"} THEN ${base} END`;
   }
   if (f.type === "timestamp" && f.notBefore) {
-    return `CASE WHEN ${base} IS NOT NULL AND base_${f.notBefore} IS NOT NULL AND ${base} < base_${f.notBefore} THEN NULL ELSE ${base} END`;
+    value = `CASE WHEN ${base} IS NOT NULL AND base_${f.notBefore} IS NOT NULL AND ${base} < base_${f.notBefore} THEN NULL ELSE ${base} END`;
   }
-  return base;
+  return value;
 }
 
 function setupSql(tz: string): string {
@@ -139,13 +151,14 @@ SELECT
 
 function acceptedDocSql(manifest: DatasetManifest): string {
   const key = manifest.fields.find((f) => f.key)!;
-  const date = manifest.fields.find((f) => f.date)!;
+  const date = manifest.fields.find((f) => f.date);
+  const occurred = date ? q(date.target) : "CAST(now() AS TIMESTAMPTZ)";
   const fields = manifest.fields.map((f) => `${f.target} := ${q(f.target)}`);
   return `
 SELECT to_json(struct_pack(
   record_key := CAST(${q(key.target)} AS VARCHAR),
-  occurred_at := ${q(date.target)},
-  day := local_day(${q(date.target)}),
+  occurred_at := ${occurred},
+  day := local_day(${occurred}),
   ${fields.join(", ")}
 ))::VARCHAR AS doc
 FROM accepted
@@ -188,9 +201,14 @@ export class TransformEngine {
   async cleanFile(
     manifest: DatasetManifest,
     rawPath: string,
-    output: { batchId: string; outDir: string; format?: "json" | "csv" },
+    output: { batchId: string; outDir: string; format?: "json" | "ndjson" | "csv" },
   ): Promise<TransformResult> {
-    const format = output.format ?? (rawPath.toLowerCase().endsWith(".csv") ? "csv" : "json");
+    let format: "json" | "ndjson" | "csv" =
+      output.format ?? (rawPath.toLowerCase().endsWith(".csv") ? "csv" : "json");
+    if (format === "json") {
+      const head = (await readFile(rawPath, "utf8")).trimStart();
+      if (!head.startsWith("[")) format = "ndjson";
+    }
     await this.conn.run(setupSql(manifest.timezone));
     if (format === "csv") {
       await this.conn.run(`
@@ -203,10 +221,11 @@ export class TransformEngine {
         "{" +
         manifest.source.fields.map((field) => `${lit(field)}: 'VARCHAR'`).join(", ") +
         "}";
+      const duckFormat = format === "ndjson" ? "newline_delimited" : "array";
       await this.conn.run(`
         CREATE OR REPLACE TEMP TABLE raw AS
         SELECT row_number() OVER () AS _row, *
-        FROM read_json(${lit(rawPath)}, columns=${columns}, format='array');
+        FROM read_json(${lit(rawPath)}, columns=${columns}, format='${duckFormat}');
       `);
     }
     await this.conn.run(prepSql(manifest));

@@ -16,7 +16,7 @@ import {
   saveState,
   startRun,
 } from "./load.ts";
-import { loadManifest, type DatasetManifest } from "./manifest.ts";
+import { listManifestIds, loadManifest, type DatasetManifest } from "./manifest.ts";
 import { TransformEngine } from "./transform.ts";
 import type { RunStats } from "./types.ts";
 
@@ -45,7 +45,7 @@ function positiveInt(value: string | undefined, name: string): number {
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
-    dataset: process.env.DATASET ?? "nyc311",
+    dataset: process.env.DATASET ?? "",
     mode: "incremental",
     file: null,
     limit: null,
@@ -54,7 +54,10 @@ function parseArgs(argv: string[]): Args {
     reset: false,
     keepRaw: false,
     outDir: path.join(repoRoot, "data", "raw"),
-    lookbackDays: positiveInt(process.env.NYC311_LOOKBACK_DAYS ?? "3", "NYC311_LOOKBACK_DAYS"),
+    lookbackDays: positiveInt(
+      process.env.LOOKBACK_DAYS ?? process.env.NYC311_LOOKBACK_DAYS ?? "3",
+      "LOOKBACK_DAYS",
+    ),
     windowDays: positiveInt(process.env.SYNC_WINDOW_DAYS ?? "90", "SYNC_WINDOW_DAYS"),
     help: false,
   };
@@ -91,19 +94,19 @@ Usage:
 
 Dataset:
   --dataset <id|path>   Dataset manifest id under datasets/<id>.json, or a manifest path.
-                        Default: DATASET env var or "nyc311".
+                        Default: DATASET env var, or the only manifest in datasets/.
 
 Modes:
-  --backfill      Walk the whole source history with a keyset cursor (Socrata sources).
-                  Safe to stop and resume. Use --limit for a bounded test.
-  --incremental   Fetch rows since the watermark minus lookback days and upsert (Socrata).
-                  Requires a completed backfill (use --reset to start over).
-  --file <path>   Clean/load a local JSON array or CSV file with the dataset rules.
+  --backfill      Socrata: walk the whole history with a keyset cursor (resumable).
+                  CSV/JSON sources: load the manifest's path or URL once.
+  --incremental   Fetch rows since the watermark minus lookback days and upsert.
+                  Socrata sources with a date field only; requires a completed backfill.
+  --file <path>   Clean/load a local JSON array, NDJSON or CSV file with the dataset rules.
 
 Options:
   --limit <n>           Stop after N rows in this run.
   --page-size <n>       Rows per API page (default 50000, max 50000).
-  --lookback-days <n>   Incremental overlap window (default NYC311_LOOKBACK_DAYS or 3).
+  --lookback-days <n>   Incremental overlap window (default LOOKBACK_DAYS or 3).
   --window-days <n>     Days of detail rows kept in Neon silver (default SYNC_WINDOW_DAYS or 90).
   --dry-run             Transform and print a summary only. Writes nothing to Postgres.
   --reset               Clear this dataset's silver/gold rows and ingest cursor first.
@@ -113,8 +116,8 @@ Options:
 
 Environment:
   DATABASE_URL          Neon connection string (required unless --dry-run).
-  SODA_APP_TOKEN        Optional Socrata token for higher rate limits.
-  DATASET               Default dataset id (default nyc311).
+  SOURCE_API_TOKEN      Optional Socrata app token (falls back to SODA_APP_TOKEN).
+  DATASET               Default dataset id when --dataset is not passed.
 `;
 
 async function cleanup(files: string[]): Promise<void> {
@@ -143,8 +146,30 @@ function printDryRun(result: Awaited<ReturnType<TransformEngine["cleanFile"]>>):
 
 function requireSocrata(manifest: DatasetManifest): asserts manifest is DatasetManifest {
   if (manifest.source.type !== "socrata") {
-    throw new Error(`Dataset "${manifest.id}" has a ${manifest.source.type} source. Use --file <path> to load it.`);
+    throw new Error(`Dataset "${manifest.id}" is a static ${manifest.source.type} source; loaded as a full refresh.`);
   }
+}
+
+async function resolveSourceFile(
+  manifest: DatasetManifest,
+  batchId: string,
+  outDir: string,
+): Promise<{ filePath: string; temporary: boolean }> {
+  if (manifest.source.path) {
+    return { filePath: path.resolve(repoRoot, manifest.source.path), temporary: false };
+  }
+  if (manifest.source.url) {
+    const response = await fetch(manifest.source.url, {
+      headers: manifest.source.type === "json" ? { Accept: "application/json" } : {},
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (!response.ok) throw new Error(`Source URL returned ${response.status}`);
+    const ext = manifest.source.type === "csv" ? "csv" : "json";
+    const dest = path.join(outDir, `${batchId}-source.${ext}`);
+    await writeFile(dest, Buffer.from(await response.arrayBuffer()));
+    return { filePath: dest, temporary: true };
+  }
+  throw new Error(`Dataset "${manifest.id}" has no source path or url. Use --file <path>.`);
 }
 
 async function main(): Promise<void> {
@@ -154,9 +179,18 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
+  if (!args.dataset) {
+    const ids = await listManifestIds(repoRoot);
+    if (ids.length === 1) args.dataset = ids[0];
+    else {
+      throw new Error(
+        `Pass --dataset <id> or set DATASET. Available manifests: ${ids.join(", ") || "none"}`,
+      );
+    }
+  }
   const manifest = await loadManifest(args.dataset, repoRoot);
   const keyField = manifest.fields.find((f) => f.key)!;
-  const dateField = manifest.fields.find((f) => f.date)!;
+  const dateField = manifest.fields.find((f) => f.date) ?? null;
 
   await mkdir(args.outDir, { recursive: true });
   const engine = await TransformEngine.create();
@@ -164,15 +198,25 @@ async function main(): Promise<void> {
   const stats: RunStats = emptyStats();
   let client: Awaited<ReturnType<typeof connect>> | null = null;
   let runStarted = false;
-  const appToken = process.env.SODA_APP_TOKEN || undefined;
+  const appToken = process.env.SOURCE_API_TOKEN || process.env.SODA_APP_TOKEN || undefined;
+  let temporarySource: string | null = null;
+
+  if (manifest.source.type !== "socrata" && !args.file) {
+    if (args.mode === "incremental") {
+      throw new Error("Incremental mode needs a Socrata source with a date field. Use --backfill for a full refresh.");
+    }
+    const source = await resolveSourceFile(manifest, batchId, args.outDir);
+    args.file = source.filePath;
+    if (source.temporary) temporarySource = source.filePath;
+  }
 
   try {
-    // ---------- local file mode ----------
+    // ---------- local file mode (and one-shot csv/json sources) ----------
     if (args.file) {
       const result = await engine.cleanFile(manifest, args.file, { batchId, outDir: args.outDir });
       if (args.dryRun) {
         printDryRun(result);
-        await cleanup([result.acceptedNdjson, result.rejectedNdjson]);
+        await cleanup([result.acceptedNdjson, result.rejectedNdjson, ...(temporarySource ? [temporarySource] : [])]);
         return;
       }
       const connectionString = process.env.DATABASE_URL;
@@ -182,11 +226,12 @@ async function main(): Promise<void> {
       client = await connect(connectionString);
       await registerDataset(client, manifest);
       if (args.reset) await resetDataset(client, manifest.id);
+      const runMode = manifest.source.type === "socrata" ? "file" : "backfill";
       await startRun(client, {
         batchId,
         datasetId: manifest.id,
-        sourceUrl: `file://${path.basename(args.file)}`,
-        mode: "file",
+        sourceUrl: manifest.sourceUrl,
+        mode: runMode,
       });
       runStarted = true;
       const loaded = await loadPage(client, {
@@ -197,23 +242,30 @@ async function main(): Promise<void> {
         syncWindowDays: args.windowDays,
       });
       accumulateStats(stats, result, loaded.addedRows);
+      if (manifest.source.type !== "socrata") {
+        await saveState(client, manifest.id, { backfillRowId: null, backfillDone: true, watermark: null });
+      }
       await finishRun(client, {
         batchId,
         status: "succeeded",
         stats,
-        notes: { mode: "file", dataset: manifest.id, file: path.basename(args.file), pages: 1, repairs: stats.repairs },
+        notes: { mode: runMode, dataset: manifest.id, file: path.basename(args.file), pages: 1, repairs: stats.repairs },
       });
-      await cleanup([result.acceptedNdjson, result.rejectedNdjson]);
-      console.log(JSON.stringify({ mode: "file", dataset: manifest.id, batchId, status: "succeeded", ...stats }, null, 2));
+      await cleanup([result.acceptedNdjson, result.rejectedNdjson, ...(temporarySource ? [temporarySource] : [])]);
+      console.log(JSON.stringify({ mode: runMode, dataset: manifest.id, batchId, status: "succeeded", ...stats }, null, 2));
       return;
     }
 
     requireSocrata(manifest);
+    if (args.mode === "incremental" && !dateField) {
+      throw new Error("Incremental mode needs a date field in the manifest.");
+    }
 
     // ---------- live dry-run: latest N rows ----------
     if (args.dryRun) {
       const limit = Math.min(args.limit ?? 20_000, args.pageSize);
-      const page = await fetchPage(manifest, { order: `${manifest.source.dateField} DESC`, limit, appToken });
+      const orderField = manifest.source.dateField ?? manifest.source.cursorField ?? keyField.source;
+      const page = await fetchPage(manifest, { order: `${orderField} DESC`, limit, appToken });
       const rawPath = path.join(args.outDir, `${batchId}-dry.json`);
       await writeFile(rawPath, JSON.stringify(page.rows), "utf8");
       const result = await engine.cleanFile(manifest, rawPath, { batchId, outDir: args.outDir });
@@ -282,7 +334,7 @@ async function main(): Promise<void> {
         const last = page.rows[page.rows.length - 1];
         const lastId = last[cursorField] == null ? null : String(last[cursorField]);
         if (!lastId) throw new Error(`Source page did not include the cursor field ${cursorField}.`);
-        const maxDate = maxSourceDate(page.rows, dateField);
+        const maxDate = dateField ? maxSourceDate(page.rows, dateField) : null;
         state = {
           backfillRowId: lastId,
           backfillDone: false,
@@ -313,7 +365,7 @@ async function main(): Promise<void> {
         });
         if (page.rows.length === 0) break;
         await runPage(page.rows);
-        const maxDate = maxSourceDate(page.rows, dateField);
+        const maxDate = dateField ? maxSourceDate(page.rows, dateField) : null;
         if (maxDate && (!state.watermark || maxDate > state.watermark)) {
           state = { ...state, watermark: maxDate };
         }

@@ -99,6 +99,23 @@ impossible closure dates are common enough to repair.
 
 ## 5. Add or swap a dataset with a manifest
 
+**Supported dataset shape:** one flat record table. Each row has a key field, an optional date field, typed
+fields, and one or more dimensions to count. The generic engine does not assume a dataset name, column names,
+or a time column. It supports:
+
+- sources: `socrata` (paged API), `csv`, `json` (array or NDJSON), each file source from a local `path` or an
+  HTTP(S) `url`;
+- field types: `text`, `integer`, `number`, `timestamp`, `boolean`;
+- rules: `required`, `case` (`upper`, `lower`, `title`), placeholders, `format: zip5`, regex `pattern`,
+  `valueMap`, `allowed`, `min`/`max`, `notBefore` another timestamp;
+- optional date: when no field has `date: true`, the load time is used as the record time and the dataset
+  still gets daily counts, dimension counts, API, and dashboard;
+- zero or more dimensions, a JSON record payload per row, and dashboard labels from the manifest.
+
+Not covered yet: multi-sheet files, nested/relational data, multi-value dimensions, derived columns, and
+non-Socrata incremental sync. Those are listed in `TODO.md`.
+
+
 The pipeline, schema, API, and dashboard are dataset-agnostic. A new dataset needs a manifest file, not code:
 
 1. Copy `datasets/nyc311.json` or `datasets/example-events.json` to `datasets/<id>.json`.
@@ -122,6 +139,12 @@ Rules and limits: source fields and target names must be simple identifiers; exa
 `date` field; every dimension must be a target field; unsafe or incomplete manifests fail at load time.
 Socrata sources support resumable backfill and incremental mode. CSV sources support `--file` loads.
 
-`example-events` (`datasets/example-events.json`, `data/samples/events.csv`) is the working proof: a
-6-row CSV with different columns and timezone loads through the same engine, stores into the same tables
-under its own dataset id, and renders on the same dashboard.
+Working proofs:
+
+- `example-events` (`datasets/example-events.json`, `data/samples/events.csv`): a 6-row CSV with a timestamp,
+  uppercase/title rules, allowed values, and numeric bounds.
+- `example-inventory` (`datasets/example-inventory.json`, `data/samples/inventory.csv`): a 5-row snapshot
+  with **no date column**, boolean field, lowercase case, regex key rule, `valueMap`, and min bound.
+
+Both load through the same engine into the same tables under their own dataset ids and render on the same
+dashboard.

@@ -14,9 +14,11 @@ Updated 2026-12-24. Check items off as they are verified, not when they are star
 
 ## 2. Dataset-agnostic follow-ups
 
+- [x] Remove hardcoded `nyc311` defaults and NYC-shaped API aliases/fields from CLI, Worker, web app, and load test. Defaults come from env or the first registered dataset.
+- [x] Support CSV and JSON/NDJSON sources from a manifest path or HTTP URL, plus snapshots with no date column, booleans, `lower` case, regex `pattern`, and `valueMap`.
 - [ ] Store old-row keys or move cursor save inside the page transaction, so re-fetching a page older than the 90-day window cannot double-count gold totals.
-- [ ] Add source adapters beyond Socrata and CSV: plain HTTP JSON, paginated REST, Parquet.
-- [ ] Support incremental mode for CSV/REST sources by date column (currently incremental is Socrata-only).
+- [ ] Add paginated REST and Parquet source adapters; JSON/CSV URLs currently load as a single file.
+- [ ] Support incremental mode for CSV/JSON/REST sources by date column (currently incremental is Socrata-only).
 - [x] Add `--dataset` selection to scheduled workflow inputs (`pipeline.yml` input `dataset`, default `nyc311`).
 - [ ] Add a manifest schema version and a `datasets validate` command.
 - [ ] Add a second real public dataset manifest (for example Chicago 311) with verified fields and a live test run.
