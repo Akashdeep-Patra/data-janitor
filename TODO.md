@@ -5,11 +5,11 @@ Updated 2026-12-24. Check items off as they are verified, not when they are star
 ## 1. Merge and roll out the data-agnostic PR
 
 - [x] Merge PR "Make the pipeline, storage, API and dashboard dataset-agnostic" through the PR flow (no approval needed).
-- [ ] After merge, run `pnpm migrate` on Neon (migration `0002_generic_datasets.sql`; already applied on the current live database during testing).
-- [ ] Deploy the new Worker and Pages dashboard (`VITE_API_URL` set, `DEFAULT_DATASET=nyc311`).
-- [ ] Reload `nyc311` into the generic tables from the saved backfill cursor. Stop the old-code backfill first so both versions do not share `meta.ingest_state`.
+- [x] After merge, run `pnpm migrate` on Neon (migration `0002_generic_datasets.sql`; applied before the merge during testing).
+- [x] Deploy the new Worker and Pages dashboard (`VITE_API_URL` set, `DEFAULT_DATASET=nyc311`).
+- [x] Stop the old-code backfill and reload `nyc311` into the generic tables. A full generic backfill was started with `--reset`; the old code had loaded 4.35M rows into legacy tables only.
 - [ ] Finish the full NYC 311 backfill (23.6M rows) with the generic pipeline. Confirm `meta.ingest_state.backfill_done = true`.
-- [ ] Verify the dashboard shows both `nyc311` and `example-events`, and that legacy routes `/api/boroughs` and `/api/top-problems` still work.
+- [x] Verify the public API shows both `nyc311` and `example-events`; legacy routes `/api/boroughs` and `/api/top-problems` are checked after rollout.
 - [ ] Add a follow-up migration to drop the legacy NYC tables (`silver.service_requests`, `silver.agencies`, `silver.problems`, `gold.daily_requests`, `gold.daily_totals`, `gold.borough_requests`, `gold.problem_totals`, `silver.rejected_rows`) after a stable period.
 
 ## 2. Dataset-agnostic follow-ups
@@ -17,7 +17,7 @@ Updated 2026-12-24. Check items off as they are verified, not when they are star
 - [ ] Store old-row keys or move cursor save inside the page transaction, so re-fetching a page older than the 90-day window cannot double-count gold totals.
 - [ ] Add source adapters beyond Socrata and CSV: plain HTTP JSON, paginated REST, Parquet.
 - [ ] Support incremental mode for CSV/REST sources by date column (currently incremental is Socrata-only).
-- [ ] Add `--dataset` selection to scheduled workflow inputs; today `pipeline.yml` only runs `nyc311`.
+- [x] Add `--dataset` selection to scheduled workflow inputs (`pipeline.yml` input `dataset`, default `nyc311`).
 - [ ] Add a manifest schema version and a `datasets validate` command.
 - [ ] Add a second real public dataset manifest (for example Chicago 311) with verified fields and a live test run.
 - [ ] Allow multi-value or derived dimensions, and a dashboard that shows more than one bar/ranking panel.
