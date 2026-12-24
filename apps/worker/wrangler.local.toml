@@ -1,0 +1,10 @@
+# Local development config: no Hyperdrive binding, so the Worker connects with
+# DATABASE_URL from .dev.vars (direct TLS to Neon). Production uses wrangler.toml.
+name = "janitor-api-local"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+[vars]
+ALLOWED_ORIGIN = "http://127.0.0.1:5173,http://localhost:5173"

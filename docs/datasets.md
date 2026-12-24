@@ -1,0 +1,112 @@
+# Dataset plan and cleaning rules
+
+## 1. Selection criteria
+
+1. Free and public, with clear reuse terms.
+2. No API key and no credit card needed.
+3. Dirty in realistic ways ("a customer's bad export").
+4. Fits the free storage budget.
+5. Stable record ID and a date column, so reloads and trends work.
+6. Easy to explain in one sentence.
+
+## 2. Candidates considered
+
+| Dataset | Source / format | License / terms | Messiness | Size and access | Fit |
+| --- | --- | --- | --- | --- | --- |
+| **NYC 311 Service Requests (2020–present)** | NYC Open Data, Socrata id `erm2-nwe9`; JSON API | NYC Open Data Terms of Use (public data) | Placeholder values, mixed case, missing closure dates, bad ZIP codes and coordinates, duplicate keys in re-fetches | 23,585,326 rows at source (checked 2026-12-23); `$limit=50000`, `$order`, `$where`, `:id` cursor; no app token needed | **Chosen** |
+| CFPB Consumer Complaints | consumerfinance.gov API and CSV | US government public data | Date formats, product spelling variants, missing responses, narrative noise | API without key; monthly CSVs | Good backup; narrative text adds privacy work |
+| Chicago 311 Service Requests | Chicago Open Data, Socrata | City terms | Duplicate requests, missing coordinates, category drift | Same API shape as NYC | Good backup |
+| Inside Airbnb listings | Gzipped CSV + GeoJSON | CC BY 4.0 per source list (check terms) | Currency prices, percent fields, joins, missing values | City files 10–100 MB | Strong join exercise |
+| MoMA collection | GitHub CSV/JSON | CC0 | Incomplete records, free text, date ranges | Tens of MB | Clean license; less dashboard story |
+| Open Food Facts | CSV/JSONL/Parquet | ODbL + DbCL | Crowd units, missing nutrition, many languages | Multi-GB full dump | Share-alike obligations |
+| UCI Online Retail | UCI `.xlsx` | CC BY 4.0 | Cancellations, negative quantities, duplicates | About 541k rows | Small backup; one snapshot |
+| Clean Me If You Can | GitHub CSV | Research benchmark | Dirty addresses with ground truth | Millions of rows | Accuracy benchmark, not a dashboard |
+
+## 3. Chosen dataset: NYC 311 Service Requests
+
+**Story:** New York City publishes 311 service requests from many agencies. The raw feed is useful but messy.
+Data Janitor turns it into clean, typed rows and a small dashboard.
+
+**Why it wins:** free and keyless, refreshed daily, one stable ID (`unique_key`), a clean time axis
+(`created_date`), categorical axes (`agency`, `complaint_type`, `borough`), and real messiness.
+
+### Fields read from the API
+
+The API names the complaint field `complaint_type`; the dashboard calls it "problem".
+
+| API field | Stored column | Rule |
+| --- | --- | --- |
+| `:id` | cursor only | Used for the resumable backfill cursor; kept in rejected payloads |
+| `unique_key` | `unique_key` (bigint PK) | Required, must parse as an integer |
+| `created_date` | `created_at` (timestamptz) | Required; Socrata local timestamp in `America/New_York` |
+| `closed_date` | `closed_at` (timestamptz) | Same timezone; set to `NULL` if earlier than `created_at` |
+| `agency` | `agency` | Trim, collapse spaces, uppercase |
+| `agency_name` | `agency_name` | Trim, collapse spaces; placeholder becomes `NULL` |
+| `complaint_type` | `problem` | Required after normalization; uppercase |
+| `descriptor` | `descriptor` | Trim, collapse spaces; placeholder becomes `NULL` |
+| `status` | `status` | Title case (`in progress` → `In Progress`) |
+| `borough` | `borough` | Uppercase and whitelist; other values become `NULL` |
+| `incident_zip` | `zip` | First 5 digits from `12345`, `12345-6789`, or 9 digits; else `NULL` |
+| `latitude`, `longitude` | `latitude`, `longitude` | Valid only inside NYC bounds (lat 40.4–41.0, lon -74.3 to -73.6); else `NULL` |
+
+Not stored: address, intersection, city, police precinct, resolution text, and narrative fields. This keeps the
+public page safe and small.
+
+### Extraction modes
+
+| Mode | Query shape | Notes |
+| --- | --- | --- |
+| Backfill | `$where=:id > '<cursor>'`, `$order=:id ASC`, `$limit=50000` | Walks the whole history; cursor saved per committed page |
+| Incremental | `created_date >= '<watermark - lookback days>'`, ordered by `created_date, unique_key`, paged by offset | Default lookback 3 days; picks up new rows and recent updates |
+| Dry-run live | `$order=created_date DESC`, `$limit=N` | Prints a cleaning summary; no database writes |
+| File | Local JSON array | Used for the 40-row sample and offline tests |
+
+Optional `SODA_APP_TOKEN` raises Socrata rate limits. `--limit N` caps a run for tests. `--page-size` is capped
+at 50,000.
+
+### Cleaning outcomes
+
+| Case | Action | Counted as |
+| --- | --- | --- |
+| Missing or non-numeric `unique_key` | Reject with `invalid_unique_key` | Reject |
+| Missing or unparseable `created_date` | Reject with `invalid_created_date` | Reject |
+| Missing or placeholder `complaint_type` | Reject with `missing_complaint_type` | Reject |
+| Placeholder strings (`N/A`, `Unknown`, `Unspecified`, `-`, `#`, `None`, `Null`, `Not Applicable`) | Set to `NULL` | Repair by normalization |
+| Invalid ZIP | Set `zip = NULL`, keep row | `repairs.invalidZip` |
+| Invalid or out-of-bounds coordinates | Set coordinate to `NULL`, keep row | `repairs.invalidCoords` |
+| `closed_date` before `created_date` | Set `closed_at = NULL`, keep row | `repairs.invalidClosedAt` |
+| Duplicate `unique_key` inside one page | Keep the last row | `duplicatesRemoved` |
+| Unknown borough | Set `borough = NULL`; gold uses `Unknown` | — |
+
+Rejected rows are written to `silver.rejected_rows` with the original source fields and reason array. A unique
+index on payload hash plus reasons stops duplicate quarantines when the same page is fetched again.
+
+## 4. Observed results on real data
+
+These are measured observations, not assumptions:
+
+| Run | Result |
+| --- | --- |
+| 40-row live sample (`data/samples/nyc311-sample.json`) | 40/40 accepted, 0 rejected, 0 duplicates, 0 repairs |
+| Live dry-run, 50,000 latest rows | 50,000 accepted, 0 rejected, 0 duplicates; 53 rows repaired because `closed_date < created_date` |
+| Two bounded backfill pages of 250 rows | 250 + 250 accepted; cursor moved and resumed; 0 rejects |
+| Fixture load twice | First load added 40 rows; second load added 0 (idempotent) |
+| Full backfill (in progress) | About 3,065 rows/s steady state; loaded rows and run notes are visible in the dashboard and `meta.pipeline_runs` |
+
+The full backfill is still running. Final counts for repairs, duplicates, and rejects will be recorded in
+`meta.pipeline_runs.notes` and the dashboard. Early pages show that rejects are rare in the public feed, while
+impossible closure dates are common enough to repair.
+
+## 5. How to swap the dataset
+
+Keep the same architecture and change the adapter:
+
+1. Add a page fetcher (or export mode) for the new source. Return rows plus a cursor.
+2. Map its fields to the clean shape in `pipeline/src/transform.ts` (DuckDB SQL), or add columns and a migration
+   in `db/migrations/`.
+3. Update gold grouping SQL in `pipeline/src/load.ts` only if the dashboard story changes.
+4. Update Worker endpoints and the dashboard panels where the story changes.
+5. Add edge-case rows and tests in `pipeline/src/transform.test.ts`.
+6. Run dry-run, fixture load, bounded backfill, totals checks, then update these docs.
+
+CFPB complaints and Chicago 311 fit the existing shape with small changes.

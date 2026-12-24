@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "enabled": true,
+  "memory": {
+    "enabled": true,
+    "sources": [
+      "commit_message"
+    ],
+    "patterns": [
+      "(?i)^\\s*Lesson:\\s*(.+)$"
+    ],
+    "stage_map": {
+      "implement": "03-implementation",
+      "plan": "02-planning",
+      "problem": "01-problem",
+      "reflect": "05-reflection",
+      "test": "04-testing"
+    },
+    "default_stage": "05-reflection",
+    "max_lines": 100,
+    "refresh_graph": true,
+    "decay_days": 0
+  },
+  "cleanup": {
+    "enabled": true,
+    "patterns": [
+      "__pycache__",
+      "*.pyc",
+      "*.pyo",
+      "*.bak",
+      ".DS_Store"
+    ],
+    "min_age_minutes": 0,
+    "exclude": [
+      "icm",
+      "graphify-out/memory",
+      ".git"
+    ],
+    "remove_empty_dirs": true
+  },
+  "hooks": {
+    "post_commit": true,
+    "post_merge": false,
+    "pre_push": false
+  },
+  "audit_log": "graphify-out/auto/audit.log"
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@janitor/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev -c wrangler.local.toml --port 8787 --ip 127.0.0.1",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"worker: no unit tests yet\""
+  },
+  "dependencies": {
+    "hono": "^5.0.5",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

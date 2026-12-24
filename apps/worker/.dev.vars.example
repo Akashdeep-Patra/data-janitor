@@ -1,0 +1,6 @@
+# Local Worker secrets (wrangler.local.toml has no Hyperdrive binding, so DATABASE_URL is used).
+DATABASE_URL=postgresql://user:password@ep-xxx-pooler.region.aws.neon.tech/janitor?sslmode=require
+ALLOWED_ORIGIN=http://127.0.0.1:5173,http://localhost:5173
+
+# Only needed if you enable the Hyperdrive binding in local dev (local emulation accepts only a local Postgres URL).
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://postgres:postgres@127.0.0.1:5432/postgres

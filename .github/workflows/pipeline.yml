@@ -1,0 +1,53 @@
+name: pipeline
+
+on:
+  schedule:
+    # Daily incremental run (06:17 UTC)
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode"
+        type: choice
+        default: incremental
+        options:
+          - incremental
+          - backfill
+      limit:
+        description: "Optional row cap for this run"
+        type: string
+        default: ""
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+
+      - run: pnpm test
+
+      - run: pnpm migrate
+
+      - name: Run pipeline
+        run: |
+          MODE="${{ github.event.inputs.mode || 'incremental' }}"
+          if [ -n "${{ github.event.inputs.limit }}" ]; then
+            pnpm pipeline -- --"$MODE" --limit "${{ github.event.inputs.limit }}"
+          else
+            pnpm pipeline -- --"$MODE"
+          fi
