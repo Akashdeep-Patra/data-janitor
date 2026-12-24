@@ -13,4 +13,4 @@
 
 <!-- Breaking changes, follow-up work, or reviewer context. -->
 
-Direct pushes to `main` are blocked. Pull requests need one approval and green `checks`, then auto-merge squash-merges them into `main`.
+Direct pushes to `main` are blocked. Pull requests need green `checks`, then auto-merge squash-merges them into `main`. No approval is required.

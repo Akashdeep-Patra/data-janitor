@@ -73,6 +73,21 @@ Run from the repo root. A standalone `--` is accepted and ignored by the CLI.
 | `pnpm pipeline -- --file data/samples/nyc311-sample.json --dry-run` | Clean only, print summary and samples. | No |
 | `pnpm pipeline -- --dry-run --limit 250` | Fetch and clean latest 250 live rows. | No |
 | `pnpm pipeline -- --help` | Show flags. | No |
+| `pnpm pipeline -- --dataset example-events --file data/samples/events.csv` | Load a CSV with another manifest. | Yes |
+| `pnpm pipeline -- --dataset <id> --backfill` | Backfill any Socrata manifest in `datasets/<id>.json`. | Yes |
+
+All commands accept `--dataset <id|manifest.json>` (default from `DATASET` or `nyc311`). The manifest drives
+source, cleaning rules, dimensions, and gold aggregation; see `docs/datasets.md`.
+
+### Generic-table rollout (branch `feat/data-agnostic`)
+
+Migration `0002_generic_datasets.sql` adds generic tables beside the legacy NYC tables. Rollout order:
+
+1. Merge the PR, run `pnpm migrate`.
+2. Stop any old-code backfill.
+3. Deploy the new Worker and Pages build.
+4. Reload datasets into the generic tables (`--reset` once, then `--backfill` for NYC).
+5. Verify `/api/datasets`, the dashboard selector, and totals. Drop legacy tables in a later migration.
 
 Useful flags: `--limit N`, `--page-size N` (max 50000), `--lookback-days N`, `--window-days N`,
 `--out-dir DIR`, `--keep-raw`.
@@ -172,9 +187,9 @@ After the first Pages deploy, set the Worker `ALLOWED_ORIGIN` to that origin and
 ## 7. Scheduled runs with GitHub Actions
 
 Branch guardrails (ruleset `main-pr-only`) block direct pushes to `main`. All changes go through a PR with
-one approval and a green `checks` run, then merge by squash. `.github/workflows/ci.yml` runs typecheck,
-tests, and the web build on every PR and push to `main`. `.github/workflows/auto-merge.yml` enables squash
-auto-merge after an approving review.
+a green `checks` run, then merge by squash. No approval is required. `.github/workflows/ci.yml` runs
+typecheck, tests, and the web build on every PR and push to `main`. `.github/workflows/auto-merge.yml`
+enables squash auto-merge when a PR opens or updates.
 
 Workflow: `.github/workflows/pipeline.yml`.
 
