@@ -3,13 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  escapeSoql,
-  fetchPage,
-  maxCreatedDate,
-  readRawFile,
-  shiftSourceDate,
-} from "./extract.ts";
+import { escapeSoql, fetchPage, maxSourceDate, shiftSourceDate } from "./extract.ts";
 import {
   accumulateStats,
   connect,
@@ -17,17 +11,19 @@ import {
   finishRun,
   getState,
   loadPage,
-  resetAll,
+  registerDataset,
+  resetDataset,
   saveState,
   startRun,
 } from "./load.ts";
+import { loadManifest, type DatasetManifest } from "./manifest.ts";
 import { TransformEngine } from "./transform.ts";
-import { NYC311_SOURCE_URL, type RunStats } from "./types.ts";
+import type { RunStats } from "./types.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const SOURCE = "nyc311";
 
 interface Args {
+  dataset: string;
   mode: "incremental" | "backfill";
   file: string | null;
   limit: number | null;
@@ -49,6 +45,7 @@ function positiveInt(value: string | undefined, name: string): number {
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
+    dataset: process.env.DATASET ?? "nyc311",
     mode: "incremental",
     file: null,
     limit: null,
@@ -64,21 +61,17 @@ function parseArgs(argv: string[]): Args {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--") continue;
-    if (arg === "--file") {
+    if (arg === "--dataset") args.dataset = argv[++i] ?? "";
+    else if (arg === "--file") {
       const input = argv[++i] ?? "";
       const fromRoot = path.resolve(repoRoot, input);
       args.file = path.isAbsolute(input) || existsSync(fromRoot) ? fromRoot : path.resolve(input);
-    } else if (arg === "--limit") {
-      args.limit = positiveInt(argv[++i], "--limit");
-    } else if (arg === "--page-size") {
-      args.pageSize = Math.min(positiveInt(argv[++i], "--page-size"), 50_000);
-    } else if (arg === "--lookback-days") {
-      args.lookbackDays = positiveInt(argv[++i], "--lookback-days");
-    } else if (arg === "--window-days") {
-      args.windowDays = positiveInt(argv[++i], "--window-days");
-    } else if (arg === "--out-dir") {
-      args.outDir = path.resolve(argv[++i] ?? "");
-    } else if (arg === "--backfill") args.mode = "backfill";
+    } else if (arg === "--limit") args.limit = positiveInt(argv[++i], "--limit");
+    else if (arg === "--page-size") args.pageSize = Math.min(positiveInt(argv[++i], "--page-size"), 50_000);
+    else if (arg === "--lookback-days") args.lookbackDays = positiveInt(argv[++i], "--lookback-days");
+    else if (arg === "--window-days") args.windowDays = positiveInt(argv[++i], "--window-days");
+    else if (arg === "--out-dir") args.outDir = path.resolve(argv[++i] ?? "");
+    else if (arg === "--backfill") args.mode = "backfill";
     else if (arg === "--incremental") args.mode = "incremental";
     else if (arg === "--dry-run") args.dryRun = true;
     else if (arg === "--reset") args.reset = true;
@@ -89,19 +82,23 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-const HELP = `Data Janitor pipeline (DuckDB transform engine, Neon serving store)
+const HELP = `Data Janitor pipeline (dataset-driven, DuckDB transform engine, Neon serving store)
 
 Usage:
-  tsx src/cli.ts --backfill [--limit N] [--dry-run] [--reset]
-  tsx src/cli.ts --incremental
-  tsx src/cli.ts --file <raw.json> [--dry-run]
+  tsx src/cli.ts --dataset <id|manifest.json> --backfill [--limit N] [--dry-run] [--reset]
+  tsx src/cli.ts --dataset <id> --incremental
+  tsx src/cli.ts --dataset <id> --file <raw.json|csv> [--dry-run]
+
+Dataset:
+  --dataset <id|path>   Dataset manifest id under datasets/<id>.json, or a manifest path.
+                        Default: DATASET env var or "nyc311".
 
 Modes:
-  --backfill      Walk the whole NYC 311 history with a :id keyset cursor.
+  --backfill      Walk the whole source history with a keyset cursor (Socrata sources).
                   Safe to stop and resume. Use --limit for a bounded test.
-  --incremental   Fetch rows since the watermark minus lookback days and upsert.
+  --incremental   Fetch rows since the watermark minus lookback days and upsert (Socrata).
                   Requires a completed backfill (use --reset to start over).
-  --file <path>   Clean/load a local JSON array (sample fixture or export).
+  --file <path>   Clean/load a local JSON array or CSV file with the dataset rules.
 
 Options:
   --limit <n>           Stop after N rows in this run.
@@ -109,7 +106,7 @@ Options:
   --lookback-days <n>   Incremental overlap window (default NYC311_LOOKBACK_DAYS or 3).
   --window-days <n>     Days of detail rows kept in Neon silver (default SYNC_WINDOW_DAYS or 90).
   --dry-run             Transform and print a summary only. Writes nothing to Postgres.
-  --reset               Truncate silver/gold/dims/rejects and clear the ingest cursor first.
+  --reset               Clear this dataset's silver/gold rows and ingest cursor first.
   --keep-raw            Keep raw page JSON files in --out-dir (default: delete after load).
   --out-dir <path>      Temp/raw directory (default data/raw).
   --help                Show this help.
@@ -117,23 +114,19 @@ Options:
 Environment:
   DATABASE_URL          Neon connection string (required unless --dry-run).
   SODA_APP_TOKEN        Optional Socrata token for higher rate limits.
+  DATASET               Default dataset id (default nyc311).
 `;
 
 async function cleanup(files: string[]): Promise<void> {
-  for (const file of files) {
-    await rm(file, { force: true }).catch(() => undefined);
-  }
+  for (const file of files) await rm(file, { force: true }).catch(() => undefined);
 }
 
-function printDryRun(
-  result: Awaited<ReturnType<TransformEngine["cleanFile"]>>,
-  rowsExtracted: number,
-): void {
+function printDryRun(result: Awaited<ReturnType<TransformEngine["cleanFile"]>>): void {
   console.log(
     JSON.stringify(
       {
         mode: "dry-run",
-        rowsExtracted,
+        rowsExtracted: result.rowsExtracted,
         rowsAccepted: result.rowsAccepted,
         rowsRejected: result.rowsRejected,
         duplicatesRemoved: result.duplicatesRemoved,
@@ -148,15 +141,22 @@ function printDryRun(
   );
 }
 
-async function main(): Promise<void> {
-  if (existsSync(path.join(repoRoot, ".env"))) {
-    process.loadEnvFile(path.join(repoRoot, ".env"));
+function requireSocrata(manifest: DatasetManifest): asserts manifest is DatasetManifest {
+  if (manifest.source.type !== "socrata") {
+    throw new Error(`Dataset "${manifest.id}" has a ${manifest.source.type} source. Use --file <path> to load it.`);
   }
+}
+
+async function main(): Promise<void> {
+  if (existsSync(path.join(repoRoot, ".env"))) process.loadEnvFile(path.join(repoRoot, ".env"));
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(HELP);
     return;
   }
+  const manifest = await loadManifest(args.dataset, repoRoot);
+  const keyField = manifest.fields.find((f) => f.key)!;
+  const dateField = manifest.fields.find((f) => f.date)!;
 
   await mkdir(args.outDir, { recursive: true });
   const engine = await TransformEngine.create();
@@ -169,10 +169,9 @@ async function main(): Promise<void> {
   try {
     // ---------- local file mode ----------
     if (args.file) {
-      const rawRows = await readRawFile(args.file);
-      const result = await engine.cleanFile(args.file, { batchId, outDir: args.outDir });
+      const result = await engine.cleanFile(manifest, args.file, { batchId, outDir: args.outDir });
       if (args.dryRun) {
-        printDryRun(result, rawRows.length);
+        printDryRun(result);
         await cleanup([result.acceptedNdjson, result.rejectedNdjson]);
         return;
       }
@@ -181,15 +180,17 @@ async function main(): Promise<void> {
         throw new Error("DATABASE_URL is not set. Copy .env.example to .env, or use --dry-run.");
       }
       client = await connect(connectionString);
-      if (args.reset) await resetAll(client, SOURCE);
+      await registerDataset(client, manifest);
+      if (args.reset) await resetDataset(client, manifest.id);
       await startRun(client, {
         batchId,
-        source: SOURCE,
+        datasetId: manifest.id,
         sourceUrl: `file://${path.basename(args.file)}`,
         mode: "file",
       });
       runStarted = true;
       const loaded = await loadPage(client, {
+        manifest,
         acceptedNdjson: result.acceptedNdjson,
         rejectedNdjson: result.rejectedNdjson,
         batchId,
@@ -200,25 +201,23 @@ async function main(): Promise<void> {
         batchId,
         status: "succeeded",
         stats,
-        notes: { mode: "file", file: path.basename(args.file), pages: 1, repairs: stats.repairs },
+        notes: { mode: "file", dataset: manifest.id, file: path.basename(args.file), pages: 1, repairs: stats.repairs },
       });
       await cleanup([result.acceptedNdjson, result.rejectedNdjson]);
-      console.log(JSON.stringify({ mode: "file", batchId, status: "succeeded", ...stats }, null, 2));
+      console.log(JSON.stringify({ mode: "file", dataset: manifest.id, batchId, status: "succeeded", ...stats }, null, 2));
       return;
     }
+
+    requireSocrata(manifest);
 
     // ---------- live dry-run: latest N rows ----------
     if (args.dryRun) {
       const limit = Math.min(args.limit ?? 20_000, args.pageSize);
-      const page = await fetchPage({
-        order: "created_date DESC",
-        limit,
-        appToken,
-      });
+      const page = await fetchPage(manifest, { order: `${manifest.source.dateField} DESC`, limit, appToken });
       const rawPath = path.join(args.outDir, `${batchId}-dry.json`);
       await writeFile(rawPath, JSON.stringify(page.rows), "utf8");
-      const result = await engine.cleanFile(rawPath, { batchId, outDir: args.outDir });
-      printDryRun(result, page.rows.length);
+      const result = await engine.cleanFile(manifest, rawPath, { batchId, outDir: args.outDir });
+      printDryRun(result);
       await cleanup([rawPath, result.acceptedNdjson, result.rejectedNdjson]);
       return;
     }
@@ -229,19 +228,18 @@ async function main(): Promise<void> {
       throw new Error("DATABASE_URL is not set. Copy .env.example to .env, or use --dry-run.");
     }
     client = await connect(connectionString);
-    if (args.reset) await resetAll(client, SOURCE);
+    await registerDataset(client, manifest);
+    if (args.reset) await resetDataset(client, manifest.id);
 
-    let state = await getState(client, SOURCE);
+    let state = await getState(client, manifest.id);
     if (args.mode === "incremental" && !state.backfillDone) {
-      throw new Error(
-        "Backfill has not completed yet. Run with --backfill first, or use --reset --backfill.",
-      );
+      throw new Error("Backfill has not completed yet. Run with --backfill first, or use --reset --backfill.");
     }
 
     await startRun(client, {
       batchId,
-      source: SOURCE,
-      sourceUrl: NYC311_SOURCE_URL,
+      datasetId: manifest.id,
+      sourceUrl: manifest.sourceUrl,
       mode: args.mode,
     });
     runStarted = true;
@@ -250,10 +248,11 @@ async function main(): Promise<void> {
     let pageNo = 0;
     let complete = false;
     const runPage = async (rows: Record<string, unknown>[]): Promise<void> => {
-      const rawPath = path.join(args.outDir, `${batchId}-${args.mode}-${pageNo}.json`);
+      const rawPath = path.join(args.outDir, `${batchId}-${manifest.id}-${args.mode}-${pageNo}.json`);
       await writeFile(rawPath, JSON.stringify(rows), "utf8");
-      const result = await engine.cleanFile(rawPath, { batchId, outDir: args.outDir });
+      const result = await engine.cleanFile(manifest, rawPath, { batchId, outDir: args.outDir });
       const loaded = await loadPage(client!, {
+        manifest,
         acceptedNdjson: result.acceptedNdjson,
         rejectedNdjson: result.rejectedNdjson,
         batchId,
@@ -264,36 +263,32 @@ async function main(): Promise<void> {
       if (!args.keepRaw) files.push(rawPath);
       await cleanup(files);
       console.error(
-        `[${args.mode}] page ${pageNo + 1}: +${result.rowsExtracted} rows, +${loaded.addedRows} added, total ${stats.rowsExtracted}`,
+        `[${manifest.id}/${args.mode}] page ${pageNo + 1}: +${result.rowsExtracted} rows, +${loaded.addedRows} added, total ${stats.rowsExtracted}`,
       );
       pageNo += 1;
     };
 
     if (args.mode === "backfill") {
+      const cursorField = manifest.source.cursorField!;
       while (remaining === null || remaining > 0) {
         const limit = Math.min(args.pageSize, remaining ?? args.pageSize);
-        const where = state.backfillRowId
-          ? `:id > '${escapeSoql(state.backfillRowId)}'`
-          : undefined;
-        const page = await fetchPage({ where, order: ":id ASC", limit, appToken });
+        const where = state.backfillRowId ? `${cursorField} > '${escapeSoql(state.backfillRowId)}'` : undefined;
+        const page = await fetchPage(manifest, { where, order: `${cursorField} ASC`, limit, appToken });
         if (page.rows.length === 0) {
           complete = true;
           break;
         }
         await runPage(page.rows);
         const last = page.rows[page.rows.length - 1];
-        const lastId = typeof last[":id"] === "string" ? (last[":id"] as string) : null;
-        if (!lastId) throw new Error("Socrata page did not include the :id cursor field.");
-        const maxDate = maxCreatedDate(page.rows);
+        const lastId = last[cursorField] == null ? null : String(last[cursorField]);
+        if (!lastId) throw new Error(`Source page did not include the cursor field ${cursorField}.`);
+        const maxDate = maxSourceDate(page.rows, dateField);
         state = {
           backfillRowId: lastId,
           backfillDone: false,
-          watermark:
-            maxDate && (!state.watermark || maxDate > state.watermark)
-              ? maxDate
-              : state.watermark,
+          watermark: maxDate && (!state.watermark || maxDate > state.watermark) ? maxDate : state.watermark,
         };
-        await saveState(client, SOURCE, state);
+        await saveState(client, manifest.id, state);
         if (remaining !== null) remaining -= page.rows.length;
         if (page.rows.length < limit) {
           complete = true;
@@ -302,27 +297,27 @@ async function main(): Promise<void> {
       }
       if (complete) {
         state = { ...state, backfillDone: true };
-        await saveState(client, SOURCE, state);
+        await saveState(client, manifest.id, state);
       }
     } else {
       const windowStart = shiftSourceDate(state.watermark, args.lookbackDays);
       let offset = 0;
       while (remaining === null || remaining > 0) {
         const limit = Math.min(args.pageSize, remaining ?? args.pageSize);
-        const page = await fetchPage({
-          where: `created_date >= '${escapeSoql(windowStart)}'`,
-          order: "created_date ASC, unique_key ASC",
+        const page = await fetchPage(manifest, {
+          where: `${manifest.source.dateField} >= '${escapeSoql(windowStart)}'`,
+          order: `${manifest.source.dateField} ASC, ${keyField.source} ASC`,
           limit,
           offset,
           appToken,
         });
         if (page.rows.length === 0) break;
         await runPage(page.rows);
-        const maxDate = maxCreatedDate(page.rows);
+        const maxDate = maxSourceDate(page.rows, dateField);
         if (maxDate && (!state.watermark || maxDate > state.watermark)) {
           state = { ...state, watermark: maxDate };
         }
-        await saveState(client, SOURCE, state);
+        await saveState(client, manifest.id, state);
         offset += page.rows.length;
         if (remaining !== null) remaining -= page.rows.length;
         if (page.rows.length < limit) break;
@@ -331,6 +326,7 @@ async function main(): Promise<void> {
 
     const notes = {
       mode: args.mode,
+      dataset: manifest.id,
       pages: stats.pages,
       repairs: stats.repairs,
       rejectionReasons: stats.rejectionReasons,
@@ -340,7 +336,7 @@ async function main(): Promise<void> {
     await finishRun(client, { batchId, status: "succeeded", stats, notes });
     console.log(
       JSON.stringify(
-        { mode: args.mode, batchId, status: "succeeded", backfillDone: state.backfillDone, ...stats },
+        { mode: args.mode, dataset: manifest.id, batchId, status: "succeeded", backfillDone: state.backfillDone, ...stats },
         null,
         2,
       ),
@@ -354,6 +350,7 @@ async function main(): Promise<void> {
         stats,
         notes: {
           mode: args.file ? "file" : args.mode,
+          dataset: manifest.id,
           error: message,
           pages: stats.pages,
           repairs: stats.repairs,

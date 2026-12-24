@@ -2,8 +2,10 @@
 
 Data Janitor turns a large, messy public dataset into clean, typed data and a small public dashboard.
 
-It cleans **NYC 311 Service Requests** (about 23.6 million rows), keeps full-history totals in **Neon Postgres**,
-serves them through a **Cloudflare Worker**, and shows them on a **Cloudflare Pages** dashboard.
+It is **dataset-agnostic**: a JSON manifest in `datasets/` declares the source, field rules, dimensions, and
+dashboard text. One pipeline, schema, API, and dashboard then serve any dataset that fits the manifest.
+The first dataset is **NYC 311 Service Requests** (about 23.6 million rows); a second CSV dataset
+(`example-events`) proves the same path works for a different shape.
 Everything runs on free plans. No credit card is needed.
 
 | Item | Link |
@@ -17,6 +19,7 @@ Everything runs on free plans. No credit card is needed.
 | Research and stack decision | [docs/research.md](docs/research.md) |
 | Dataset plan and rules | [docs/datasets.md](docs/datasets.md) |
 | Goal card | [docs/goal.md](docs/goal.md) |
+| Pending work | [TODO.md](TODO.md) |
 
 ## What it does
 
@@ -27,7 +30,8 @@ Everything runs on free plans. No credit card is needed.
   - full-history aggregates in `gold.*`,
   - the latest 90 days of detail rows in `silver.service_requests`,
   - dimensions, rejects, and run logs in `silver.*` and `meta.*`.
-- Exposes read-only JSON endpoints from a Cloudflare Worker.
+- Reads the dataset manifest (`datasets/<id>.json`) for source, fields, cleaning rules, dimensions, and dashboard labels.
+- Exposes read-only JSON endpoints from a Cloudflare Worker, with `?dataset=<id>` on data routes.
 - Shows one dashboard page: total requests, date range, agencies, problem types, daily volume, borough split, top problems, latest run quality, and recent runs.
 - Runs a full backfill that can stop and resume. It runs a daily incremental update around a saved watermark.
 - Keeps agent memory in the repo with ICM (`icm/`, lessons, graph).
@@ -62,6 +66,7 @@ For the full diagram, data flow, sequence diagram, and table definitions, read [
 ```text
 README.md                 project entry point
 docs/                     design, operations, performance, research, dataset, goal
+datasets/                 dataset manifests: nyc311.json, example-events.json
 pipeline/                 extract -> DuckDB clean -> Neon load CLI, tests, migrator
   src/extract.ts          Socrata page fetch, backfill/incremental cursors
   src/transform.ts        DuckDB cleaning rules and quarantine output
@@ -73,7 +78,7 @@ apps/worker/              Cloudflare Worker JSON API (Hono, pg, Hyperdrive)
 apps/web/                 Cloudflare Pages dashboard (Vite, React, TanStack Query, Recharts)
 db/migrations/            versioned SQL schema
 scripts/load-test.mjs     small read-load test for the API
-data/samples/             40 real NYC 311 rows for offline checks
+data/samples/             40 real NYC 311 rows and a small CSV events sample
 .github/workflows/        daily pipeline workflow
 icm/, graphify-out/       ICM agent memory, lessons, code graph
 ```
@@ -86,7 +91,8 @@ Requires Node 24 and pnpm 10. On this machine the `pnpm` shim is broken; use `np
 npx --yes pnpm@10 install
 npx --yes pnpm@10 typecheck
 npx --yes pnpm@10 test
-npx --yes pnpm@10 pipeline -- --file data/samples/nyc311-sample.json --dry-run   # clean the 40-row sample, no database
+npx --yes pnpm@10 pipeline -- --file data/samples/nyc311-sample.json --dry-run   # NYC sample, no database
+npx --yes pnpm@10 pipeline -- --dataset example-events --file data/samples/events.csv --dry-run
 npx --yes pnpm@10 --filter @janitor/web build
 node scripts/load-test.mjs                            # optional: load test the live API
 ```
@@ -117,13 +123,13 @@ Production deployment steps are in [docs/operations.md](docs/operations.md).
 
 - No direct pushes, force pushes, or branch deletion on `main`.
 - Every change goes through a pull request.
-- A pull request needs one approving review and a green `checks` run from `.github/workflows/ci.yml`.
+- A pull request needs a green `checks` run from `.github/workflows/ci.yml`. No approval is required.
 - Only squash merges are allowed, with linear history.
-- `auto-merge.yml` turns on squash auto-merge after an approving review, so the PR merges when checks pass.
+- `auto-merge.yml` turns on squash auto-merge when a PR opens or updates, so the PR merges when checks pass.
 - Repo settings allow only squash merges, auto-merge, and branch deletion after merge.
 
-For a solo maintainer, GitHub does not let the author approve their own PR. Add a collaborator or a second
-account as reviewer. See `.github/PULL_REQUEST_TEMPLATE.md` for the check list.
+A solo maintainer can open, update, and merge PRs without a review. See `.github/PULL_REQUEST_TEMPLATE.md`
+for the check list.
 
 ## Current status
 

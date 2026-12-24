@@ -1,0 +1,31 @@
+{
+  "id": "example-events",
+  "title": "Example community events",
+  "description": "Small CSV example that proves the pipeline is not tied to NYC 311.",
+  "sourceUrl": "data/samples/events.csv",
+  "source": {
+    "type": "csv",
+    "fields": ["event_id", "event_date", "category", "venue", "status", "tickets"]
+  },
+  "timezone": "UTC",
+  "fields": [
+    { "source": "event_id", "target": "event_id", "type": "integer", "required": true, "key": true },
+    { "source": "event_date", "target": "event_at", "type": "timestamp", "required": true, "date": true },
+    { "source": "category", "target": "category", "type": "text", "required": true, "case": "upper" },
+    { "source": "venue", "target": "venue", "type": "text", "case": "title" },
+    { "source": "status", "target": "status", "type": "text", "case": "title", "allowed": ["Open", "Closed", "Sold Out"] },
+    { "source": "tickets", "target": "tickets", "type": "integer", "min": 0, "max": 100000 }
+  ],
+  "dimensions": ["category", "venue", "status"],
+  "dashboard": {
+    "headline": "Community events, cleaned.",
+    "lede": "The same pipeline, schema, API, and dashboard now serve a small CSV with a different shape.",
+    "sourceNote": "Source: local CSV sample",
+    "kpis": [
+      { "dimension": "venue", "label": "Venues", "hint": "Distinct venues" },
+      { "dimension": "category", "label": "Categories", "hint": "Normalized categories" }
+    ],
+    "bar": { "dimension": "venue", "label": "Places", "title": "Events by venue" },
+    "ranking": { "dimension": "category", "label": "Ranking", "title": "Top categories", "itemLabel": "Category", "limit": 10 }
+  }
+}

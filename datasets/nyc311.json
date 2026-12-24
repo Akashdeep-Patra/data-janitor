@@ -1,0 +1,40 @@
+{
+  "id": "nyc311",
+  "title": "NYC 311 Service Requests",
+  "description": "Service requests from New York City agencies, 2020 to present.",
+  "sourceUrl": "https://data.cityofnewyork.us/Social-Services/311-Service-Requests-from-2020-to-Present/erm2-nwe9",
+  "source": {
+    "type": "socrata",
+    "endpoint": "https://data.cityofnewyork.us/resource/erm2-nwe9.json",
+    "fields": [":id", "unique_key", "created_date", "closed_date", "agency", "agency_name", "complaint_type", "descriptor", "status", "borough", "incident_zip", "latitude", "longitude"],
+    "cursorField": ":id",
+    "dateField": "created_date"
+  },
+  "timezone": "America/New_York",
+  "fields": [
+    { "source": "unique_key", "target": "unique_key", "type": "integer", "required": true, "key": true },
+    { "source": "created_date", "target": "created_at", "type": "timestamp", "required": true, "date": true },
+    { "source": "closed_date", "target": "closed_at", "type": "timestamp", "notBefore": "created_at" },
+    { "source": "agency", "target": "agency", "type": "text", "case": "upper" },
+    { "source": "agency_name", "target": "agency_name", "type": "text" },
+    { "source": "complaint_type", "target": "problem", "type": "text", "required": true, "case": "upper" },
+    { "source": "descriptor", "target": "descriptor", "type": "text" },
+    { "source": "status", "target": "status", "type": "text", "case": "title" },
+    { "source": "borough", "target": "borough", "type": "text", "case": "upper", "allowed": ["BRONX", "BROOKLYN", "MANHATTAN", "QUEENS", "STATEN ISLAND"] },
+    { "source": "incident_zip", "target": "zip", "type": "text", "format": "zip5" },
+    { "source": "latitude", "target": "latitude", "type": "number", "min": 40.4, "max": 41.0 },
+    { "source": "longitude", "target": "longitude", "type": "number", "min": -74.3, "max": -73.6 }
+  ],
+  "dimensions": ["agency", "problem", "borough"],
+  "dashboard": {
+    "headline": "NYC 311 service requests, cleaned.",
+    "lede": "One messy public export, a config of explicit rules, and a small warehouse the dashboard can trust.",
+    "sourceNote": "Source: NYC Open Data · 2020 to present",
+    "kpis": [
+      { "dimension": "agency", "label": "Agencies", "hint": "Distinct responding agencies" },
+      { "dimension": "problem", "label": "Problem types", "hint": "Normalized uppercase categories" }
+    ],
+    "bar": { "dimension": "borough", "label": "Geography", "title": "Requests by borough" },
+    "ranking": { "dimension": "problem", "label": "Ranking", "title": "Top problem types", "itemLabel": "Problem", "limit": 10 }
+  }
+}

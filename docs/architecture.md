@@ -16,6 +16,40 @@ The design follows one rule: **do heavy work once in the right engine, and serve
 - **Cloudflare Worker** sits at the edge and runs small read-only SQL through a pooled connection (Hyperdrive).
 - **Cloudflare Pages** serves the static dashboard.
 
+## 1a. Dataset-agnostic core (current design)
+
+Every dataset is described by a manifest in `datasets/<id>.json`:
+
+- source type (`socrata` API or `csv`), endpoint, fields, cursor field, date field;
+- timezone and field rules: target name, type (`text`, `integer`, `number`, `timestamp`), required, key, date,
+  case, placeholders, `zip5` format, allowed values, numeric range, `notBefore` another timestamp;
+- dimensions to aggregate (for example `agency`, `problem`, `borough`);
+- dashboard text and which dimension fills each KPI, bar chart, and ranking table.
+
+The manifest validator in `pipeline/src/manifest.ts` rejects unsafe or incomplete configs. DuckDB SQL is
+generated from the manifest, so adding a dataset needs no pipeline code. The same rules produce reject
+reasons `invalid_<field>` / `missing_<field>` and repair counts keyed by target field.
+
+The generic serving model (migration `0002_generic_datasets.sql`) is:
+
+| Table | Purpose |
+| --- | --- |
+| `meta.datasets` | Registered manifests (id, title, config JSON). |
+| `silver.records` | Clean recent-window rows: dataset id, record key, occurred time, JSON data. |
+| `silver.rejects` | Quarantined rows with reasons, payload, and dataset id. Deduplicated per dataset. |
+| `gold.daily_counts` | Counts per dataset and local day. |
+| `gold.dimension_counts` | Counts per dataset, dimension, and value. |
+| `meta.pipeline_runs` | Run log with `dataset_id` (default `nyc311`). |
+| `meta.ingest_state` | Cursor and watermark per dataset id. |
+
+Generic API routes: `/api/datasets`, and `/api/overview`, `/api/daily`, `/api/dimension?name=`, `/api/runs`,
+`/api/runs/latest`, all taking optional `?dataset=<id>` (default from `DEFAULT_DATASET` or `nyc311`).
+`/api/boroughs` and `/api/top-problems` stay as compatibility aliases. The dashboard reads the manifest
+through `/api/overview` and switches labels, KPIs, bar dimension, and ranking dimension per dataset.
+
+Rollout uses an expand/contract pattern: the old NYC tables and code stay in place until the generic tables
+are loaded and the new Worker + Pages build are live. A later migration drops the legacy tables.
+
 ## 2. System context
 
 ```mermaid

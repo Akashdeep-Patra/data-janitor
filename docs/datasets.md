@@ -97,16 +97,31 @@ The full backfill is still running. Final counts for repairs, duplicates, and re
 `meta.pipeline_runs.notes` and the dashboard. Early pages show that rejects are rare in the public feed, while
 impossible closure dates are common enough to repair.
 
-## 5. How to swap the dataset
+## 5. Add or swap a dataset with a manifest
 
-Keep the same architecture and change the adapter:
+The pipeline, schema, API, and dashboard are dataset-agnostic. A new dataset needs a manifest file, not code:
 
-1. Add a page fetcher (or export mode) for the new source. Return rows plus a cursor.
-2. Map its fields to the clean shape in `pipeline/src/transform.ts` (DuckDB SQL), or add columns and a migration
-   in `db/migrations/`.
-3. Update gold grouping SQL in `pipeline/src/load.ts` only if the dashboard story changes.
-4. Update Worker endpoints and the dashboard panels where the story changes.
-5. Add edge-case rows and tests in `pipeline/src/transform.test.ts`.
-6. Run dry-run, fixture load, bounded backfill, totals checks, then update these docs.
+1. Copy `datasets/nyc311.json` or `datasets/example-events.json` to `datasets/<id>.json`.
+2. Set `source.type` to `socrata` (endpoint, fields, cursor field, date field) or `csv` (local path or URL
+   under `source.path` / `sourceUrl`).
+3. Map fields with rules: `type` (`text`, `integer`, `number`, `timestamp`), `required`, `key`, `date`,
+   optional `case` (`upper`, `title`), `format` (`zip5`), `allowed`, `min`/`max`, `notBefore` another field.
+4. List aggregate dimensions (`dimensions`) and fill `dashboard` (headline, KPI dimensions, bar dimension,
+   ranking dimension and labels).
+5. Run the checks:
 
-CFPB complaints and Chicago 311 fit the existing shape with small changes.
+```bash
+npx --yes pnpm@10 pipeline -- --dataset <id> --file <path> --dry-run
+npx --yes pnpm@10 pipeline -- --dataset <id> --file <path> --reset   # load into Neon
+npx --yes pnpm@10 test
+```
+
+6. Reload the dashboard. The dataset picker lists all rows in `meta.datasets`.
+
+Rules and limits: source fields and target names must be simple identifiers; exactly one `key` and one
+`date` field; every dimension must be a target field; unsafe or incomplete manifests fail at load time.
+Socrata sources support resumable backfill and incremental mode. CSV sources support `--file` loads.
+
+`example-events` (`datasets/example-events.json`, `data/samples/events.csv`) is the working proof: a
+6-row CSV with different columns and timezone loads through the same engine, stores into the same tables
+under its own dataset id, and renders on the same dashboard.
