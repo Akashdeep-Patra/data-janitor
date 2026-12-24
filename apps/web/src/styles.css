@@ -186,6 +186,14 @@ h2 {
   min-height: 260px;
 }
 
+.table-wrap {
+  overflow-x: auto;
+}
+
+.table-wrap .table {
+  min-width: 760px;
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -221,6 +229,13 @@ h2 {
   font-size: 13px;
   white-space: nowrap;
   padding-right: 0;
+  padding-left: 12px;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-left: 18px;
+  white-space: nowrap;
 }
 
 .quality-list {
