@@ -32,6 +32,7 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 interface Args {
   dataset: string;
   mode: "incremental" | "backfill";
+  modeExplicit: boolean;
   file: string | null;
   limit: number | null;
   pageSize: number;
@@ -54,6 +55,7 @@ function parseArgs(argv: string[]): Args {
   const args: Args = {
     dataset: process.env.DATASET ?? "",
     mode: "incremental",
+    modeExplicit: false,
     file: null,
     limit: null,
     pageSize: 50_000,
@@ -81,8 +83,13 @@ function parseArgs(argv: string[]): Args {
     else if (arg === "--lookback-days") args.lookbackDays = positiveInt(argv[++i], "--lookback-days");
     else if (arg === "--window-days") args.windowDays = positiveInt(argv[++i], "--window-days");
     else if (arg === "--out-dir") args.outDir = path.resolve(argv[++i] ?? "");
-    else if (arg === "--backfill") args.mode = "backfill";
-    else if (arg === "--incremental") args.mode = "incremental";
+    else if (arg === "--backfill") {
+      args.mode = "backfill";
+      args.modeExplicit = true;
+    } else if (arg === "--incremental") {
+      args.mode = "incremental";
+      args.modeExplicit = true;
+    }
     else if (arg === "--dry-run") args.dryRun = true;
     else if (arg === "--reset") args.reset = true;
     else if (arg === "--keep-raw") args.keepRaw = true;
@@ -240,18 +247,20 @@ async function main(): Promise<void> {
         return;
       }
       const isSocrata = manifest.source.type === "socrata";
-      if (!isSocrata && args.mode === "incremental" && !dateField) {
+      // `--file` loads the whole file unless the caller asks for `--incremental`.
+      const fileMode = !isSocrata && !args.modeExplicit && args.mode === "incremental" ? "backfill" : args.mode;
+      if (!isSocrata && fileMode === "incremental" && !dateField) {
         throw new Error("Incremental mode needs a date field in the manifest.");
       }
       client = await connect(requireConnectionString());
       await registerDataset(client, manifest);
       if (args.reset) await resetDataset(client, manifest.id);
-      const runMode = isSocrata ? "file" : args.mode;
+      const runMode = isSocrata ? "file" : fileMode;
       let state: IngestState = { backfillRowId: null, backfillDone: false, watermark: null };
       let since: string | undefined;
       if (!isSocrata) {
         state = await getState(client, manifest.id);
-        if (args.mode === "incremental") {
+        if (fileMode === "incremental") {
           if (!state.backfillDone) {
             throw new Error("Backfill has not completed yet. Run with --backfill first, or use --reset --backfill.");
           }

@@ -8,9 +8,9 @@ system and the evidence behind them.
 | Property | What it means in this project | How the system does it |
 | --- | --- | --- |
 | Layered data | Raw stays raw; clean rows are typed; dashboard answers are pre-aggregated | Raw page JSON in `data/raw` (temporary); `silver` clean rows; `gold` aggregates |
-| Quality gates | Bad rows never silently reach the dashboard | Required-field rejects with reasons in `silver.rejected_rows`; risky fields repaired to `NULL` and counted |
+| Quality gates | Bad rows never silently reach the dashboard | Required-field rejects with reasons in `silver.rejects`; risky fields repaired to `NULL` and counted |
 | Idempotency | Re-running does not change counts | Per-page upserts; gold adds counts only for newly inserted keys; rejects deduplicated |
-| Resumability | A stopped run continues safely | Cursor and watermark saved in `meta.ingest_state` after each committed page |
+| Resumability | A stopped run continues safely | Cursor and watermark saved in `meta.ingest_state` in the same transaction as each committed page |
 | Observability | You can see what each run did | `meta.pipeline_runs` (status, counts, notes); page progress logs; API health route |
 | Versioned schema | Schema changes are reviewed files | SQL migrations in `db/migrations/`, applied by a runner with `meta.schema_migrations` |
 | Small secret surface | No secrets in git; read-only public API | `.env` and `.dev.vars` ignored; Worker has only GET routes; CORS allowlist; bounded query values |
@@ -125,9 +125,9 @@ Pin the version and upgrade with tests.
 | Neon Free storage grows with the silver window | 90-day window default (`SYNC_WINDOW_DAYS`), aggregates only for full history, database size checked during load |
 | Free compute quota | Pre-aggregated gold tables; one small query per panel; scale-to-zero |
 | Worker CPU limit | Worker only parses bounded query params and serializes small JSON |
-| Duplicate counts on re-fetch | Gold counts added only for inserted keys (`xmax = 0`); rejects and silver upserts are idempotent |
-| Run interruption | Cursor saved per page; page transaction rolls back on failure |
-| Worker DB role is owner | Documented hardening: create a read-only role for Hyperdrive |
+| Duplicate counts on re-fetch | Gold counts added only for inserted keys (`xmax = 0`); the checkpoint saves in the page transaction; rejects and silver upserts are idempotent |
+| Run interruption | Cursor saved per page; page transaction rolls back counts, rejects, and checkpoint on failure |
+| Worker DB role | Dedicated read-only Neon role `janitor_ro` through Hyperdrive for SELECT only |
 | Accuracy of "cleaned" data | Explicit rules and tests; rejected payloads kept; totals cross-checked |
 | Agent or human misuse | `--dry-run`, `--limit`, explicit `--reset`, approval gates, secrets kept out of git |
 
