@@ -10,7 +10,7 @@
     "test": "tsx --test test/index.test.ts"
   },
   "dependencies": {
-    "hono": "^5.0.5",
+    "hono": "^5.0.6",
     "pg": "^8.23.1"
   },
   "devDependencies": {
