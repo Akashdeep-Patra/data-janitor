@@ -48,8 +48,8 @@ importers:
   apps/worker:
     dependencies:
       hono:
-        specifier: ^5.0.5
-        version: 5.0.5
+        specifier: ^5.0.6
+        version: 5.0.6
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -964,8 +964,8 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
-  hono@5.0.5:
-    resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
+  hono@5.0.6:
+    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
     engines: {node: '>=22.12.0'}
 
   immer@11.2.26:
@@ -1938,7 +1938,7 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  hono@5.0.5: {}
+  hono@5.0.6: {}
 
   immer@11.2.26: {}
 
